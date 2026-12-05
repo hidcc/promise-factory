@@ -658,8 +658,8 @@ impl App {
         hits
     }
 
-    /// 改修の一式: 設計係 → データ係・API 係・画面係 (同時) → レビュー係 → 安全係 → (指摘があれば) 改修係。
-    /// 直し (failures あり) のときは改修係だけが動く
+    /// 改修の一式: アーキテクト → DB エンジニア・バックエンドエンジニア・フロントエンドエンジニア (同時) → コードレビュアー → 安全係 → (指摘があれば) デバッガー。
+    /// 直し (failures あり) のときはデバッガーだけが動く
     async fn run_builder(&self, pid: &str, ch: &mut Ch, failures: Option<String>) -> Result<()> {
         let promises = store::promises_list(&self.db, pid).await?;
         let empty = vec![];
@@ -674,13 +674,13 @@ impl App {
         let mut teamed = false;
 
         if failures.is_none() {
-            self.job_step(pid, "設計係がコードを読み、仕事を担当に分けています");
+            self.job_step(pid, "アーキテクトがコードを読み、仕事を担当に分けています");
             match self.ask(pid, &Architect, &ArchitectBrief { request: ch.request.clone(), targets: full.clone(), keep: keep.clone(), workdir: ws.clone() }).await {
                 Ok(design) => {
                     teamed = true;
                     ch.data["design"] = json!(design);
                     let owners: Vec<&str> = design.tasks.iter().map(|t| t.owner.as_str()).collect();
-                                        let names: Vec<&str> = [("data", "データ係"), ("api", "API 係"), ("ui", "画面係")].iter().filter(|(o, _)| owners.contains(o)).map(|(_, n)| *n).collect();
+                                        let names: Vec<&str> = [("data", "DB エンジニア"), ("api", "バックエンドエンジニア"), ("ui", "フロントエンドエンジニア")].iter().filter(|(o, _)| owners.contains(o)).map(|(_, n)| *n).collect();
                     self.job_step(pid, &format!("{}が、{}", names.join("・"), if names.len() > 1 { "それぞれの担当を同時に直しています" } else { "担当のファイルを直しています" }));
                     let brief = |owner: &str| -> Option<SpecBrief> {
                         let mine: Vec<&agents::Task> = design.tasks.iter().filter(|t| t.owner == owner).collect();
@@ -696,14 +696,14 @@ impl App {
                         async { match &bu { Some(b) => Some(self.ask(pid, &UiDev, b).await), None => None } },
                     );
                     let mut problems = Vec::new();
-                    for (name, r) in [("データ係", rd), ("API 係", ra), ("画面係", ru)] {
+                    for (name, r) in [("DB エンジニア", rd), ("バックエンドエンジニア", ra), ("フロントエンドエンジニア", ru)] {
                         match r {
                             Some(Ok(text)) => notes.push(json!({ "at": now(), "text": format!("{name}: {text}"), "repair": false })),
                             Some(Err(e)) => problems.push(format!("{name}の作業が終わりませんでした ({e})。この担当の分も仕上げてください")),
                             None => {}
                         }
                     }
-                    self.job_step(pid, "レビュー係が、係の書いた差分を読んでいます");
+                    self.job_step(pid, "コードレビュアーが、係の書いた差分を読んでいます");
                     let diff = self.diff_of(pid, &ws).await;
                     let brief = ReviewerBrief { request: ch.request.clone(), contract: design.contract.clone(), targets: full.iter().map(|t| format!("- {} {}", s(t, "id"), s(t, "statement"))).collect(), keep: keep.iter().map(|k| format!("- {k}")).collect(), diff: diff.chars().take(60000).collect() };
                     if let Ok(review) = self.ask(pid, &Reviewer, &brief).await {
@@ -711,16 +711,16 @@ impl App {
                         problems.extend(review.issues);
                     }
                     if !problems.is_empty() {
-                        fix = Some(format!("レビュー係の指摘:\n{}", problems.iter().map(|p| format!("- {p}")).collect::<Vec<_>>().join("\n")));
+                        fix = Some(format!("コードレビュアーの指摘:\n{}", problems.iter().map(|p| format!("- {p}")).collect::<Vec<_>>().join("\n")));
                     }
                 }
-                Err(e) => live::note(pid, "orchestrator", "step", &format!("仕事を分けられなかったので、改修係がまとめて直します ({e})")),
+                Err(e) => live::note(pid, "orchestrator", "step", &format!("仕事を分けられなかったので、デバッガーがまとめて直します ({e})")),
             }
         }
 
         if !teamed || fix.is_some() {
-            self.job_step(pid, if !teamed && failures.is_none() { "改修係がコードを直しています" } else if failures.is_some() { "改修係が、検証で通らなかった所を直しています" } else { "改修係が、レビュー係の指摘を直しています" });
-            // 改修係に渡すのは、作業フォルダ・認められた計画・守り続ける約束の文だけ
+            self.job_step(pid, if !teamed && failures.is_none() { "デバッガーがコードを直しています" } else if failures.is_some() { "デバッガーが、検証で通らなかった所を直しています" } else { "デバッガーが、コードレビュアーの指摘を直しています" });
+            // デバッガーに渡すのは、作業フォルダ・認められた計画・守り続ける約束の文だけ
             let brief = BuilderBrief { request: ch.request.clone(), targets: full, keep, failures: fix.clone(), workdir: ws.clone() };
             let text = self.ask(pid, &Builder, &brief).await?;
             notes.push(json!({ "at": now(), "text": text, "repair": fix.is_some() }));

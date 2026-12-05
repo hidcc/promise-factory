@@ -11,7 +11,7 @@
 | 本体 | Rust (axum)。`server/`。127.0.0.1:4200 |
 | 記録 | PostgreSQL 16 (docker `promise-factory-pg`、127.0.0.1:5434)。ファイルにも書き出す (`data/projects/<id>/notebook/`) |
 | 証明 | Lean 4。`proofs/` (進み方と関所の安全性。Rust とは遷移表の全件一致で突き合わせ) |
-| 係 | 役割ごとに係を分け、進行役が順に仕事を渡す。1 つの係 = 1 つのファイル (`server/src/agents/`、構成は [server/src/agents/README.md](server/src/agents/README.md))。AI: 読み込み係・提案係・計画係・設計係・データ係・API 係・画面係・レビュー係・改修係・説明係。AI ではない: 進行役・照合係・関所・安全係・実行係・記録係・計測係・見張り係 |
+| 係 | 役割ごとに係を分け、進行役が順に仕事を渡す。1 つの係 = 1 つのファイル (`server/src/agents/`、構成は [server/src/agents/README.md](server/src/agents/README.md))。AI: 読み込み係・提案係・計画係・アーキテクト・DB エンジニア・バックエンドエンジニア・フロントエンドエンジニア・コードレビュアー・デバッガー・説明係。AI ではない: 進行役・照合係・関所・安全係・実行係・記録係・計測係・見張り係 |
 | 画面 | `server/ui/index.html`。本番 / デモの切替、管理者 / 従業員の出し分け |
 | 公開 | Cloudflare Tunnel + Access。本体も Access の署名 (JWT) を検証する (`server/src/access.rs`) |
 
@@ -27,7 +27,7 @@
 |---|---|---|
 | 入口 | `edge/`: Workers + Hono。Access の後ろ・Tunnel の前で、変更への操作を関所の WASM で事前に判定し、通らないものは本体に届く前に断る | 画面と API の本体を Workers に移すこと |
 | 関所 | `gate/` (pf-gate)。本体 (native) と Workers (WASM) で同じ Rust のコード。WASM も Lean の表 2,400 件と全件一致 (`node gate/test-wasm.mjs`) | Aeneas で実装そのものを証明すること |
-| AI の係 | OpenAI の API (`/v1/responses`、既定は `gpt-6.2-sol`)。`OPENAI_API_KEY` が無ければ Claude CLI。`PF_OPENAI_MODEL`・`PF_OPENAI_EFFORT` で変更。改修係の道具は作業フォルダの中だけの 3 つ (一覧・読む・書く) | 係ごとの費用の記録 |
+| AI の係 | OpenAI の API (`/v1/responses`、既定は `gpt-6.2-sol`)。`OPENAI_API_KEY` が無ければ Claude CLI。`PF_OPENAI_MODEL`・`PF_OPENAI_EFFORT` で変更。デバッガーの道具は作業フォルダの中だけの 3 つ (一覧・読む・書く) | 係ごとの費用の記録 |
 | 隔離環境 | `PF_SANDBOX=docker`: 未確定のコード (見本・検証用) は、読み取り専用・権限なし・メモリ上限つきの Docker で動かす | 外向きの通信の遮断 (ネットワークはホストと共有) |
 | 変更の出口 | 確定のたびに 枝 `change/<番号>` → Pull Request → main へ合流 → 版の札。`PF_DEMO_REPO` の先に push する | デモ以外のプロジェクトの出口の設定 |
 | 試験用の本体 | `./scripts/test-instance.sh` (14300 番、DB は pf_test)。公開中のものに触れずに試せる | — |
@@ -73,7 +73,7 @@ npm run reset
 | ファイル | 役割 |
 |---|---|
 | `factory/server.js` | 全体の流れ。根拠の照合、現場で確定できる範囲の判定、確定の関所もここ |
-| `factory/prompts.js` | 読み込み係・計画係・改修係への指示 |
+| `factory/prompts.js` | 読み込み係・計画係・デバッガーへの指示 |
 | `factory/runner.js` | 確認例の実行。合否はここで決まる (AI は関わらない) |
 | `factory/notebook.js` | Notebook の読み書き。正本は `notebook/promises.json` |
 | `factory/llm.js` | AI の呼び出し口。別のモデルに替えるときはここだけ直す |

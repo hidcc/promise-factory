@@ -15,15 +15,15 @@ flowchart LR
     reader[読み込み係 AI] --> checker[照合係]
   end
   subgraph 拡張する
-    strategist[提案係 AI] --> planner[計画係 AI] --> gate[関所] --> architect[設計係 AI]
-    architect --> data[データ係 AI]
-    architect --> api[API 係 AI]
-    architect --> ui[画面係 AI]
-    data --> reviewer[レビュー係 AI]
+    strategist[提案係 AI] --> planner[計画係 AI] --> gate[関所] --> architect[アーキテクト AI]
+    architect --> data[DB エンジニア AI]
+    architect --> api[バックエンドエンジニア AI]
+    architect --> ui[フロントエンドエンジニア AI]
+    data --> reviewer[コードレビュアー AI]
     api --> reviewer
     ui --> reviewer
     reviewer --> safety[安全係] --> verifier[実行係] --> librarian[記録係]
-    reviewer -. 指摘 .-> builder[改修係 AI]
+    reviewer -. 指摘 .-> builder[デバッガー AI]
     verifier -. 不合格 .-> builder
     builder -.-> safety
     verifier -. 不合格 .-> explainer[説明係 AI]
@@ -34,7 +34,7 @@ flowchart LR
   librarian --> measurer
 ```
 
-データ係・API 係・画面係は **同時に** 動きます。設計係が決めた「取り決め」(列の名前、API の項目) を頼りに、互いの作業を見ずに自分の担当だけを直します。
+DB エンジニア・バックエンドエンジニア・フロントエンドエンジニアは **同時に** 動きます。アーキテクトが決めた「取り決め」(列の名前、API の項目) を頼りに、互いの作業を見ずに自分の担当だけを直します。
 
 ## AI の係
 
@@ -43,12 +43,12 @@ flowchart LR
 | 読み込み係 | `reader` | [reader.rs](reader.rs) | 開発担当の文書から、約束と確認例の候補を取り出す | なし | なし |
 | 提案係 | `strategist` | [strategist.rs](strategist.rs) | 業務アプリの数字から、売上に効く順に次の一手を提案する | なし | なし |
 | 計画係 | `planner` | [planner.rs](planner.rs) | 依頼を、約束の変更の計画 (確認例つき) にする | なし | なし |
-| 設計係 | `architect` | [architect.rs](architect.rs) | コードを読み、変更を担当に分け、取り決めを決める | 一覧・読む | **なし (読むだけ)** |
-| データ係 | `data` | [specialists.rs](specialists.rs) | 表・列・初期データを直す | 一覧・読む・書く | **設計係が渡したファイルだけ** |
-| API 係 | `api` | [specialists.rs](specialists.rs) | サーバーの受け口と業務の決まりを直す | 一覧・読む・書く | **設計係が渡したファイルだけ** |
-| 画面係 | `ui` | [specialists.rs](specialists.rs) | 画面 (HTML・CSS・小さな JS) を直す | 一覧・読む・書く | **設計係が渡したファイルだけ** |
-| レビュー係 | `reviewer` | [reviewer.rs](reviewer.rs) | 差分を読み、食い違い・計画に無い変更を指摘する | なし (差分を渡す) | なし |
-| 改修係 | `builder` | [builder.rs](builder.rs) | レビューの指摘と、検証で通らなかった所を、ファイルをまたいで直す | 一覧・読む・書く | 作業フォルダの中 |
+| アーキテクト | `architect` | [architect.rs](architect.rs) | コードを読み、変更を担当に分け、取り決めを決める | 一覧・読む | **なし (読むだけ)** |
+| DB エンジニア | `data` | [specialists.rs](specialists.rs) | 表・列・初期データを直す | 一覧・読む・書く | **アーキテクトが渡したファイルだけ** |
+| バックエンドエンジニア | `api` | [specialists.rs](specialists.rs) | サーバーの受け口と業務の決まりを直す | 一覧・読む・書く | **アーキテクトが渡したファイルだけ** |
+| フロントエンドエンジニア | `ui` | [specialists.rs](specialists.rs) | 画面 (HTML・CSS・小さな JS) を直す | 一覧・読む・書く | **アーキテクトが渡したファイルだけ** |
+| コードレビュアー | `reviewer` | [reviewer.rs](reviewer.rs) | 差分を読み、食い違い・計画に無い変更を指摘する | なし (差分を渡す) | なし |
+| デバッガー | `builder` | [builder.rs](builder.rs) | レビューの指摘と、検証で通らなかった所を、ファイルをまたいで直す | 一覧・読む・書く | 作業フォルダの中 |
 | 説明係 | `explainer` | [explainer.rs](explainer.rs) | 検証で落ちたときに、何が起きたかを現場の言葉で説明する | なし | なし |
 
 ## AI ではない係 (決まりで動く)

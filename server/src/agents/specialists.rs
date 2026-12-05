@@ -1,4 +1,4 @@
-//! データ係・API 係・画面係: 自分の担当のファイルだけを、同時に直す
+//! DB エンジニア・バックエンドエンジニア・フロントエンドエンジニア: 自分の担当のファイルだけを、同時に直す
 
 #[allow(unused_imports)]
 use super::*;
@@ -24,7 +24,7 @@ macro_rules! specialist {
                 name: $name,
                 ai: true,
                 job: $job,
-                sees: &["作業フォルダのコード", "設計係の指示と取り決め", "守り続ける約束の文"],
+                sees: &["作業フォルダのコード", "アーキテクトの指示と取り決め", "守り続ける約束の文"],
                 hidden: &["担当の外のファイルを書く手段", "ほかの係の作業", "約束の正本", "変えてよい範囲"],
                 returns: "直した内容の短い説明 (合否は返さない)",
                 tools: "Read,Edit,Write,Glob,Grep",
@@ -51,6 +51,6 @@ macro_rules! specialist {
         }
     };
 }
-specialist!(DataDev, "data", "データ係", "表・列・初期データなど、データの形だけを直す", "データの形 (表・列・初期データ)");
-specialist!(ApiDev, "api", "API 係", "サーバーの受け口と業務の決まりだけを直す", "サーバーの処理 (API の受け口と業務の決まり)");
-specialist!(UiDev, "ui", "画面係", "画面 (HTML・CSS・小さな JS) だけを直す", "画面 (HTML・CSS・小さな JS)");
+specialist!(DataDev, "data", "DB エンジニア", "表・列・初期データなど、データの形だけを直す", "データの形 (表・列・初期データ)");
+specialist!(ApiDev, "api", "バックエンドエンジニア", "サーバーの受け口と業務の決まりだけを直す", "サーバーの処理 (API の受け口と業務の決まり)");
+specialist!(UiDev, "ui", "フロントエンドエンジニア", "画面 (HTML・CSS・小さな JS) だけを直す", "画面 (HTML・CSS・小さな JS)");

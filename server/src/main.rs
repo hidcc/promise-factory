@@ -496,7 +496,7 @@ async fn act(State(app): State<Shared>, P((pid, cid, action)): P<(String, String
             ch.data[if action == "approve" { "planApprovedBy" } else { "adminApprovedBy" }] = json!(u.name);
             store::change_put(&app.db, &ch).await?;
             store::event_add(&app.db, &pid, &now(), &u.name, if action == "approve" { "計画の承認" } else { "管理者の承認" }, &format!("{}「{}」の計画を認め、改修を始めました", ch.id, ch.request)).await?;
-            background(&app, &pid, Some(&cid), "設計係が仕事を分け、係が直し、実行係が検証しています", async move { a.build(&id, &c, false, true).await })?;
+            background(&app, &pid, Some(&cid), "アーキテクトが仕事を分け、係が直し、実行係が検証しています", async move { a.build(&id, &c, false, true).await })?;
         }
         "admin-reject" => {
             ch.life = App::advance(ch.life, role, Event::AdminReject)?;
@@ -507,7 +507,7 @@ async fn act(State(app): State<Shared>, P((pid, cid, action)): P<(String, String
         "repair" => {
             ch.life = App::advance(ch.life, role, Event::Repair)?;
             store::change_put(&app.db, &ch).await?;
-            background(&app, &pid, Some(&cid), "改修係が直し、実行係が検証し直しています", async move { a.build(&id, &c, true, false).await })?;
+            background(&app, &pid, Some(&cid), "デバッガーが直し、実行係が検証し直しています", async move { a.build(&id, &c, true, false).await })?;
         }
         "fault" => {
             if p.kind != "demo" {
