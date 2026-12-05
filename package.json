@@ -1,0 +1,13 @@
+{
+  "name": "promise-factory",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node factory/server.js",
+    "reset": "node scripts/reset.js"
+  },
+  "dependencies": {
+    "@hono/node-server": "^1.13.7",
+    "hono": "^4.6.14"
+  }
+}

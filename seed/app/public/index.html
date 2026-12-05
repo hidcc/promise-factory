@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>経費申請 | みなと商事</title>
+<style>
+  body { font-family: "Yu Gothic", YuGothic, "Hiragino Sans", "Noto Sans JP", sans-serif; margin: 0; padding: 16px; color: #23221e; background: #fff; font-size: 14px; line-height: 1.6; }
+  h1 { font-size: 18px; margin: 0 0 4px; }
+  .note { color: #706d65; margin: 0 0 12px; }
+  ul.rules { margin: 0 0 16px; padding: 8px 12px 8px 28px; background: #f8f7f6; border: 1px solid #d6d3d0; border-radius: 6px; }
+  form { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 8px; }
+  label { display: block; font-weight: 700; }
+  input[type=text], input[type=number] { width: 100%; box-sizing: border-box; padding: 6px 8px; border: 1px solid #aaa69f; border-radius: 6px; font: inherit; }
+  .wide { grid-column: 1 / -1; }
+  button { font: inherit; font-weight: 700; padding: 6px 12px; border-radius: 6px; border: 1px solid #0077c7; background: #0077c7; color: #fff; cursor: pointer; }
+  button.sub { background: #fff; color: #0077c7; }
+  #msg { min-height: 1.6em; font-weight: 700; }
+  #msg.ng { color: #ce0000; } #msg.ok { color: #197a4b; }
+  table { width: 100%; border-collapse: collapse; margin-top: 8px; }
+  th, td { border: 1px solid #d6d3d0; padding: 6px 8px; text-align: left; vertical-align: top; }
+  th { background: #edebe8; white-space: nowrap; }
+  td.nw { white-space: nowrap; }
+  td.num { text-align: right; font-variant-numeric: tabular-nums; }
+  td .ops { display: flex; gap: 4px; flex-wrap: wrap; }
+  td .ops button { padding: 2px 8px; }
+</style>
+</head>
+<body>
+<h1>経費申請</h1>
+<p class="note">みなと商事 (架空の会社・架空のデータ)</p>
+<ul class="rules" id="rules"></ul>
+
+<form id="f">
+  <div><label for="applicant">申請者</label><input id="applicant" type="text" value="山本 蓮"></div>
+  <div><label for="amount">金額 (円)</label><input id="amount" type="number" value="30000"></div>
+  <div class="wide"><label for="title">件名</label><input id="title" type="text" value="備品の購入"></div>
+  <div class="wide"><label><input id="hasReceipt" type="checkbox" checked> 領収書を添付した</label></div>
+  <div class="wide"><button type="submit">申請する</button></div>
+</form>
+<div id="msg" role="status"></div>
+
+<table>
+  <thead><tr><th>番号</th><th>申請者 / 件名</th><th>金額</th><th>承認</th><th>状態</th><th>操作</th></tr></thead>
+  <tbody id="rows"></tbody>
+</table>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+function say(text, ok) { $('msg').textContent = text; $('msg').className = ok ? 'ok' : 'ng'; }
+async function call(method, path, body) {
+  const r = await fetch(path, { method, headers: { 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+  const j = await r.json().catch(() => ({}));
+  return { ok: r.ok, j };
+}
+async function load() {
+  const [rules, list] = await Promise.all([fetch('api/rules').then((r) => r.json()), fetch('api/expenses').then((r) => r.json())]);
+  $('rules').innerHTML = rules.map((r) => `<li>${esc(r)}</li>`).join('');
+  $('rows').innerHTML = list.slice().reverse().map((e) => `<tr>
+    <td>${e.id}</td><td>${esc(e.applicant)}<br>${esc(e.title)}</td>
+    <td class="num">${Number(e.amount).toLocaleString('ja-JP')}</td>
+    <td>${(e.approvals || []).length ? esc(e.approvals.join('、')) : 'なし'}</td>
+    <td class="nw">${esc(e.status)}</td>
+    <td><div class="ops">
+      <button class="sub" data-op="approve" data-id="${e.id}">承認</button>
+      <button class="sub" data-op="reject" data-id="${e.id}">却下</button>
+      <button class="sub" data-op="edit" data-id="${e.id}">金額を+1,000</button>
+    </div></td></tr>`).join('');
+  window.__list = list;
+}
+$('f').addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  const r = await call('POST', 'api/expenses', { applicant: $('applicant').value, title: $('title').value, amount: Number($('amount').value), hasReceipt: $('hasReceipt').checked });
+  say(r.ok ? `申請しました (必要な承認: ${(r.j.approvals || []).join('、') || 'なし'})` : r.j.error, r.ok);
+  load();
+});
+$('rows').addEventListener('click', async (ev) => {
+  const b = ev.target.closest('button'); if (!b) return;
+  const id = b.dataset.id; const e = window.__list.find((x) => x.id === Number(id));
+  let r;
+  if (b.dataset.op === 'approve') r = await call('POST', `api/expenses/${id}/approve`, { approver: '課長 高橋' });
+  if (b.dataset.op === 'reject') r = await call('POST', `api/expenses/${id}/reject`, { approver: '課長 高橋', reason: '内容の確認が必要です' });
+  if (b.dataset.op === 'edit') r = await call('PUT', `api/expenses/${id}`, { amount: e.amount + 1000 });
+  say(r.ok ? '反映しました' : r.j.error, r.ok);
+  load();
+});
+load();
+</script>
+</body>
+</html>
