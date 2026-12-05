@@ -8,11 +8,11 @@
 
 ## デモ動画 / Demo video
 
-90 秒のデモ動画です (英語)。画像を押すと動画が開きます。
+90 秒のデモ動画です (英語)。下の画面でそのまま再生できます。
 
-[![Promise Factory のデモ動画 (90 秒)](docs/video/demo-thumb.jpg)](docs/video/promise-factory-demo.mp4)
+https://github.com/user-attachments/assets/92913ce9-5a2e-4369-bb8e-115fa1eea5de
 
-動画のファイル: [docs/video/promise-factory-demo.mp4](docs/video/promise-factory-demo.mp4)
+動画のファイル: [フル HD 版](docs/video/promise-factory-demo.mp4) / [軽い版 (720p)](docs/video/promise-factory-demo-720p.mp4)
 
 ## 技術スタック / Tech stack
 
