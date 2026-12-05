@@ -235,6 +235,7 @@ impl App {
             text.push_str(&format!(" 根拠や確認例に問題のあった {} 個は登録していません。", all.len() - n));
         }
         self.log(pid, by, "約束の登録", &text).await;
+        self.snapshot_context(pid).await?;
         self.export(pid).await
     }
 
@@ -276,10 +277,13 @@ impl App {
             let empty = vec![];
             let known = m["metrics"].as_array().unwrap_or(&empty);
             let mut list = Vec::new();
-            for (i, o) in prop.opportunities.iter().enumerate() {
+            let mut sorted = prop.opportunities.clone();
+            sorted.sort_by(|a, b| b.revenue.partial_cmp(&a.revenue).unwrap_or(std::cmp::Ordering::Equal));
+            for o in &sorted {
                 let Some(def) = known.iter().find(|x| x["key"] == o.metric.as_str()) else { continue };
-                list.push(json!({ "id": format!("O{}", i + 1), "title": o.title, "evidence": o.evidence, "request": o.request, "why": o.why,
-                    "metric": o.metric, "label": def["label"], "unit": def["unit"], "better": def["better"], "baseline": def["value"], "baselineSample": m["sample"], "target": o.target }));
+                list.push(json!({ "id": format!("O{}", list.len() + 1), "title": o.title, "evidence": o.evidence, "request": o.request, "why": o.why,
+                    "revenue": o.revenue, "revenueBasis": o.revenue_basis, "effort": o.effort, "per": def["per"],
+                    "metric": o.metric, "label": def["label"], "unit": def["unit"], "better": def["better"], "baseline": Self::per30(def, &m), "baselineSample": m["sample"], "target": o.target }));
             }
             Ok(json!({ "reading": prop.reading, "opportunities": list, "at": now(), "basedOn": m }))
         }
@@ -293,6 +297,109 @@ impl App {
             Err(e) => st["proposalError"] = json!(e.to_string()),
         }
         store::strategy_put(&self.db, pid, &st).await
+    }
+
+    /// 期間の合計で数える数字 (per = period) は、30 日あたりにそろえる。率や今の件数はそのまま
+    fn per30(def: &Value, m: &Value) -> f64 {
+        let v = def["value"].as_f64().unwrap_or(0.0);
+        match (s(def, "per") == "period", m["periodDays"].as_f64()) {
+            (true, Some(d)) if d > 0.0 => (v * 30.0 / d).round(),
+            _ => v,
+        }
+    }
+
+    /// 業務アプリの今のデータを、確定版のフォルダに写す (デモ用のアプリはメモリで動くので、起動し直しても続きから始められるようにする)
+    async fn carry_state(&self, p: &Project, dir: &Path) {
+        let url = format!("http://127.0.0.1:{}/api/history-dump", p.port_base + 1);
+        let Ok(res) = reqwest::Client::new().get(url).timeout(Duration::from_secs(5)).send().await else { return };
+        if !res.status().is_success() {
+            return;
+        }
+        if let Ok(text) = res.text().await {
+            let _ = std::fs::create_dir_all(dir.join("data"));
+            let _ = std::fs::write(dir.join("data/history.json"), text);
+        }
+    }
+
+    async fn config_of(&self, p: &Project) -> Option<Value> {
+        let res = reqwest::Client::new().get(format!("http://127.0.0.1:{}/api/config", p.port_base + 1)).timeout(Duration::from_millis(1500)).send().await.ok()?;
+        if !res.status().is_success() {
+            return None;
+        }
+        res.json().await.ok()
+    }
+
+    /// 業務文脈の控え: 現場が設定で変えられる値 (選択肢など) を、確定した時点のものとして覚える
+    pub async fn snapshot_context(&self, pid: &str) -> Result<()> {
+        let p = store::project_get(&self.db, pid).await?.ok_or(anyhow!("プロジェクトがありません"))?;
+        let Some(cfg) = self.config_of(&p).await else { return Ok(()) };
+        let mut st = p.strategy.clone();
+        st["context"] = json!({ "config": cfg, "at": now(), "version": p.version });
+        // 検知した変更に合わせる修正が確定していたら、「合わせ済み」として残す
+        if st["drift"]["changeId"].is_string() && st["drift"]["items"].as_array().is_some_and(|a| !a.is_empty()) {
+            let mut healed = st["drift"].clone();
+            healed["healedAt"] = json!(now());
+            st["driftHealed"] = healed;
+        }
+        st["drift"] = Value::Null;
+        store::strategy_put(&self.db, pid, &st).await
+    }
+
+    /// 見張り係: 業務アプリの今の設定を、控えと比べる。変わった値に頼っているコードと約束を探す。AI は関わらない
+    pub async fn drift_check(&self, pid: &str) -> Result<()> {
+        let p = store::project_get(&self.db, pid).await?.ok_or(anyhow!("プロジェクトがありません"))?;
+        let mut st = p.strategy.clone();
+        let Some(now_cfg) = self.config_of(&p).await else { bail!("このアプリには設定の口 (/api/config) がありません") };
+        let old_cfg = st["context"]["config"].clone();
+        if old_cfg.is_null() {
+            return self.snapshot_context(pid).await;
+        }
+        let promises = store::promises_list(&self.db, pid).await?;
+        let mut items = Vec::new();
+        for (key, old) in old_cfg.as_object().into_iter().flatten() {
+            let (Some(a), Some(b)) = (old.as_array(), now_cfg[key].as_array()) else { continue };
+            let gone: Vec<&str> = a.iter().filter(|x| !b.contains(x)).filter_map(|x| x.as_str()).collect();
+            let came: Vec<&str> = b.iter().filter(|x| !a.contains(x)).filter_map(|x| x.as_str()).collect();
+            for (i, from) in gone.iter().enumerate() {
+                // 同じ数だけ消えて増えたときは、位置で対にして「名前が変わった」と読む
+                let to = (gone.len() == came.len()).then(|| came[i]);
+                let mut files = Vec::new();
+                Self::grep_dir(&self.app_dir(pid), &self.app_dir(pid), from, &mut files);
+                let hit: Vec<Value> = promises.iter().filter(|x| serde_json::to_string(&json!([x["statement"], x["cases"]])).unwrap_or_default().contains(from)).map(|x| json!({ "id": x["id"], "title": x["title"] })).collect();
+                items.push(json!({ "key": key, "from": from, "to": to, "files": files, "promises": hit }));
+            }
+        }
+        let checked = old_cfg.as_object().map(|o| o.values().filter_map(|v| v.as_array().map(|a| a.len())).sum::<usize>()).unwrap_or(0);
+        if items.is_empty() {
+            st["drift"] = json!({ "at": now(), "items": [], "checked": checked });
+        } else {
+            for it in &items {
+                self.log(pid, "見張り係", "設定の変更を検知", &format!("設定「{}」の「{}」が{}。これに頼っているコード {} か所、約束 {} 個", s(it, "key"), s(it, "from"), it["to"].as_str().map(|t| format!("「{t}」に変わりました")).unwrap_or("無くなりました".into()), it["files"].as_array().map(|a| a.len()).unwrap_or(0), it["promises"].as_array().map(|a| a.len()).unwrap_or(0))).await;
+            }
+            st["drift"] = json!({ "at": now(), "items": items, "checked": checked, "changeId": Value::Null });
+        }
+        // 確定版のフォルダのデータも今の状態に合わせる (次の改修が、今の設定の上で確かめられるように)
+        self.carry_state(&p, &self.app_dir(pid)).await;
+        store::strategy_put(&self.db, pid, &st).await
+    }
+
+    fn grep_dir(root: &Path, dir: &Path, needle: &str, out: &mut Vec<Value>) {
+        let Ok(rd) = std::fs::read_dir(dir) else { return };
+        for e in rd.flatten() {
+            let path = e.path();
+            let name = e.file_name().to_string_lossy().to_string();
+            if path.is_dir() {
+                if !["node_modules", "dist", "data", ".git"].contains(&name.as_str()) {
+                    Self::grep_dir(root, &path, needle, out);
+                }
+            } else if let Ok(text) = std::fs::read_to_string(&path) {
+                for (i, line) in text.lines().enumerate() {
+                    if line.contains(needle) && out.len() < 20 {
+                        out.push(json!({ "file": path.strip_prefix(root).unwrap_or(&path).to_string_lossy(), "line": i + 1, "text": line.trim().chars().take(160).collect::<String>() }));
+                    }
+                }
+            }
+        }
     }
 
     /// 計測係: 効果の約束が当たったかを、実データの数字だけで決める。AI は関わらない
@@ -335,11 +442,19 @@ impl App {
                 continue;
             }
             let o = ch.data["outcome"].clone();
-            let Some(value) = value_of(s(&o, "metric")) else { continue };
+            let Some(def) = m["metrics"].as_array().and_then(|a| a.iter().find(|x| x["key"] == s(&o, "metric"))) else { continue };
+            let value = Self::per30(def, &m);
             let (baseline, target) = (o["baseline"].as_f64().unwrap_or(0.0), o["target"].as_f64().unwrap_or(0.0));
             let verdict = Self::verdict(s(&o, "better"), baseline, target, value, sample);
             // 受注率の約束なら、同じ件数で基準の率のままだった場合との受注額の差も出す
-            let uplift = (s(&o, "metric") == "winRate" && value > 0.0).then(|| value_of("wonAmount").map(|won| (won * (1.0 - baseline / value)).round())).flatten();
+            // 金額の合計の約束なら、基準 (30 日あたり) との差をそのまま出す
+            let uplift = if s(&o, "metric") == "winRate" && value > 0.0 {
+                value_of("wonAmount").map(|won| (won * (1.0 - baseline / value)).round())
+            } else if s(def, "per") == "period" && s(def, "unit") == "円" {
+                Some(value - baseline)
+            } else {
+                None
+            };
             ch.data["outcome"]["result"] = json!({ "verdict": verdict, "value": value, "sample": sample, "from": from, "to": m["now"], "at": now(), "upliftAmount": uplift });
             store::change_put(&self.db, &ch).await?;
             self.log(pid, "計測係", "効果の判定", &format!("{}「{}」: {} が基準 {} → 実測 {} (目標 {}、{} 件)。判定は「{}」", ch.id, s(&o, "title"), s(&o, "label"), baseline, value, target, sample, verdict)).await;
@@ -350,7 +465,9 @@ impl App {
             st["periods"] = json!([]);
         }
         st["periods"].as_array_mut().unwrap().push(json!({ "from": from, "to": m["now"], "sample": sample, "metrics": m["metrics"], "features": features, "at": now() }));
-        store::strategy_put(&self.db, pid, &st).await
+        store::strategy_put(&self.db, pid, &st).await?;
+        self.carry_state(&p, &self.app_dir(pid)).await;
+        Ok(())
     }
 
     // ================= 2. 変更の計画 =================
@@ -667,6 +784,8 @@ impl App {
             }
             Err(e) => self.log(pid, "記録係", "git の記録に失敗", &format!("{}: {e}", ch.id)).await,
         }
+        // 動いているアプリの今のデータを新しい版に引き継ぐ
+        self.carry_state(&p, &ws).await;
         std::fs::remove_dir_all(&app)?;
         Self::copy_dir(&ws, &app)?;
         let empty = vec![];
@@ -707,6 +826,8 @@ impl App {
         let ev = self.dir(pid).join("notebook").join("evidence");
         std::fs::create_dir_all(&ev)?;
         std::fs::write(ev.join(format!("{}.json", ch.id)), serde_json::to_string_pretty(&json!({ "依頼": ch.request, "依頼した人": ch.by_name, "確定した人": by, "進み方": ch.life, "記録": ch.data }))?)?;
+        tokio::time::sleep(Duration::from_millis(1200)).await;
+        self.snapshot_context(pid).await?;
         self.export(pid).await
     }
 

@@ -65,8 +65,15 @@ CREATE TABLE IF NOT EXISTS opportunities (       -- Opportunity
   closed_day INTEGER,                              -- 成立・不成立になった日
   last_contact_day INTEGER,                        -- こちらから顧客に最後に連絡した日 (見積を出した日、フォローの連絡をした日)
   follow_up_due INTEGER NOT NULL DEFAULT 0,        -- 1 なら担当者の「あなたの番」にフォローの依頼が出る
-  follow_up_count INTEGER NOT NULL DEFAULT 0       -- 見積の後に担当者がフォローの連絡をした回数
+  follow_up_count INTEGER NOT NULL DEFAULT 0,      -- 見積の後に担当者がフォローの連絡をした回数
+  reapproach_due INTEGER NOT NULL DEFAULT 0,       -- 1 なら担当者の「あなたの番」に、休眠商談への再アプローチの依頼が出る
+  reapproach_count INTEGER NOT NULL DEFAULT 0,     -- 不成立になった後に、担当者が再アプローチの連絡をした回数
+  revived_from TEXT                                -- 休眠商談から生まれた再商談なら、元の商談の id
 );
+
+-- 不成立の理由の選択肢。営業企画部が設定画面から名前を変えることがある
+CREATE TABLE IF NOT EXISTS lost_reasons (value TEXT PRIMARY KEY, position INTEGER NOT NULL);
+INSERT OR IGNORE INTO lost_reasons (value, position) VALUES ('価格', 1), ('他社に決定', 2), ('返事を待つ間に他社に決定', 3), ('予算不足', 4), ('仕様が合わない', 5);
 
 -- 今日が何日目か。1 行だけ
 CREATE TABLE IF NOT EXISTS clock (id INTEGER PRIMARY KEY CHECK (id = 1), day INTEGER NOT NULL);
@@ -81,7 +88,7 @@ CREATE TRIGGER IF NOT EXISTS opp_quoted AFTER UPDATE OF stage ON opportunities W
   UPDATE opportunities SET quoted_day = (SELECT day FROM clock), last_contact_day = (SELECT day FROM clock), follow_up_due = 0 WHERE id = NEW.id;
 END;
 CREATE TRIGGER IF NOT EXISTS opp_closed AFTER UPDATE OF stage ON opportunities WHEN NEW.stage IN ('won','lost') AND OLD.stage NOT IN ('won','lost') BEGIN
-  UPDATE opportunities SET closed_day = (SELECT day FROM clock), follow_up_due = 0 WHERE id = NEW.id;
+  UPDATE opportunities SET closed_day = (SELECT day FROM clock), follow_up_due = 0, reapproach_due = 0 WHERE id = NEW.id;
 END;
 
 CREATE TABLE IF NOT EXISTS opportunity_lines (   -- OpportunityLineItem

@@ -245,6 +245,7 @@ async fn reset_demo(State(app): State<Shared>, P(pid): P<String>, h: HeaderMap) 
     }
     app.stop_app(p.port_base + 2).await;
     store::project_clear(&app.db, &pid).await?;
+    refresh_demo_doc(&app, &pid).await?;
     seed_demo_files(&app, &p).await?;
     Ok(Json(json!({ "ok": true })))
 }
@@ -390,6 +391,53 @@ async fn advance_world(State(app): State<Shared>, P(pid): P<String>, h: HeaderMa
     Ok(Json(json!({ "ok": true })))
 }
 
+/// 見張り係を動かす: 業務アプリの今の設定を控えと比べる
+async fn drift_check(State(app): State<Shared>, P(pid): P<String>, h: HeaderMap) -> Api {
+    user_of(&app, &h).await?;
+    app.drift_check(&pid).await.map_err(|e| bad(&e.to_string()))?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+/// デモ用: 現場 (営業企画部) が、業務アプリの設定で選択肢の名前を変える。そのあと見張り係を動かす
+async fn demo_drift(State(app): State<Shared>, P(pid): P<String>, h: HeaderMap, Json(b): Json<Value>) -> Api {
+    user_of(&app, &h).await?;
+    let p = project(&app, &pid).await?;
+    if p.kind != "demo" {
+        return Err(bad("この操作はデモだけです"));
+    }
+    let body = json!({ "from": b["from"].as_str().unwrap_or("予算不足"), "to": b["to"].as_str().unwrap_or("予算・時期未定") });
+    let res = reqwest::Client::new().post(format!("http://127.0.0.1:{}/api/config/lost-reasons/rename", p.port_base + 1)).header("x-user", "u_admin").json(&body).send().await.map_err(|e| bad(&e.to_string()))?;
+    if !res.status().is_success() {
+        return Err(bad("業務アプリが設定の変更を受け付けませんでした (すでに変更済みかもしれません)"));
+    }
+    store::event_add(&app.db, &pid, &now(), "営業企画部 (デモ)", "設定の変更", &format!("業務アプリの設定で、不成立の理由「{}」の名前を「{}」に変えました", body["from"].as_str().unwrap_or(""), body["to"].as_str().unwrap_or(""))).await?;
+    app.drift_check(&pid).await.map_err(|e| bad(&e.to_string()))?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+/// 検知した設定の変更に合わせる修正を、変更依頼として始める (計画・改修・検証・確定はいつもと同じ)
+async fn drift_fix(State(app): State<Shared>, P(pid): P<String>, h: HeaderMap) -> Api {
+    let u = user_of(&app, &h).await?;
+    let p = project(&app, &pid).await?;
+    let empty = vec![];
+    let items = p.strategy["drift"]["items"].as_array().unwrap_or(&empty);
+    if items.is_empty() {
+        return Err(bad("合わせる変更がありません"));
+    }
+    let mut lines = Vec::new();
+    for it in items {
+        let files: Vec<String> = it["files"].as_array().unwrap_or(&empty).iter().map(|f| format!("{} の {} 行目", f["file"].as_str().unwrap_or(""), f["line"])).collect();
+        let ps: Vec<String> = it["promises"].as_array().unwrap_or(&empty).iter().map(|x| x["id"].as_str().unwrap_or("").to_string()).collect();
+        lines.push(format!("業務アプリの設定で、不成立の理由の選択肢「{}」の名前が「{}」に変わりました。過去の商談の理由も新しい名前に置き換わっています。古い名前に頼っている機能 ({}) と約束 ({}) を、新しい名前「{}」で同じように動くように合わせてください。ほかの動きは変えないでください。",
+            it["from"].as_str().unwrap_or(""), it["to"].as_str().unwrap_or("(無くなった)"), if files.is_empty() { "コードには見つからず".into() } else { files.join("、") }, if ps.is_empty() { "なし".into() } else { ps.join("、") }, it["to"].as_str().unwrap_or("")));
+    }
+    let id = new_change(&app, &pid, &u, lines.join("\n"), json!({ "drift": p.strategy["drift"] })).await?;
+    let mut st = store::project_get(&app.db, &pid).await?.map(|x| x.strategy).unwrap_or(json!({}));
+    st["drift"]["changeId"] = json!(id);
+    store::strategy_put(&app.db, &pid, &st).await?;
+    Ok(Json(json!({ "ok": true, "id": id })))
+}
+
 async fn act(State(app): State<Shared>, P((pid, cid, action)): P<(String, String, String)>, h: HeaderMap) -> Api {
     let u = user_of(&app, &h).await?;
     let p = project(&app, &pid).await?;
@@ -488,6 +536,18 @@ async fn index(State(app): State<Shared>) -> Response {
     }
 }
 
+/// デモの文書を、リポジトリにある今の版に読み直す
+async fn refresh_demo_doc(app: &App, pid: &str) -> anyhow::Result<()> {
+    let Some(mut p) = store::project_get(&app.db, pid).await? else { return Ok(()) };
+    if let Ok(text) = std::fs::read_to_string(app.root.join(&p.doc_name)) {
+        if text != p.doc_text {
+            p.doc_text = text;
+            store::project_put(&app.db, &p).await?;
+        }
+    }
+    Ok(())
+}
+
 /// デモ用のアプリと文書を、最初の状態にする
 async fn seed_demo_files(app: &App, p: &Project) -> anyhow::Result<()> {
     let dir = app.dir(&p.id);
@@ -533,7 +593,9 @@ async fn main() -> anyhow::Result<()> {
     // 起動し直したときは、確定版のアプリを立て直し、途中だった処理を「失敗」にする
     for p in store::projects_list(&app.db).await? {
         let dir = app.app_dir(&p.id);
-        if p.kind == "demo" && !dir.exists() {
+        if p.kind == "demo" && (!dir.exists() || p.version == 0) {
+            // まだ読み込んでいないデモは、リポジトリの今の文書とアプリで始める
+            refresh_demo_doc(&app, &p.id).await?;
             seed_demo_files(&app, &p).await?;
         } else if let Err(e) = app.start_app(&dir, p.port_base + 1, &p.start_cmd).await {
             eprintln!("[{}] 確定版のアプリを起動できません: {e}", p.id);
@@ -569,6 +631,9 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/p/:pid/strategy/propose", post(propose))
         .route("/api/p/:pid/strategy/adopt/:oid", post(adopt))
         .route("/api/p/:pid/strategy/advance", post(advance_world))
+        .route("/api/p/:pid/strategy/drift-check", post(drift_check))
+        .route("/api/p/:pid/strategy/drift-fix", post(drift_fix))
+        .route("/api/p/:pid/strategy/demo-drift", post(demo_drift))
         .route("/api/p/:pid/changes/:cid/:action", post(act))
         .route("/p/:pid/:which/", any(proxy_root))
         .route("/p/:pid/:which/*rest", any(proxy))
