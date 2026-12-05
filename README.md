@@ -6,6 +6,14 @@
 
 企画と要件は [docs/promise-factory.md](docs/promise-factory.md) にあります。
 
+## デモ動画 / Demo video
+
+90 秒のデモ動画です (英語)。画像を押すと動画が開きます。
+
+[![Promise Factory のデモ動画 (90 秒)](docs/video/demo-thumb.jpg)](docs/video/promise-factory-demo.mp4)
+
+動画のファイル: [docs/video/promise-factory-demo.mp4](docs/video/promise-factory-demo.mp4)
+
 ## 技術スタック / Tech stack
 
 いま本番で動いている形です。入口は Cloudflare、本体は Rust (axum)、AI の係が 10・判定をする決まりの係が 7 です。
