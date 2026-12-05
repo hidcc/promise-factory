@@ -1,0 +1,17 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><style>
+@font-face { font-family: Inter; src: url(inter-latin-wght-normal.woff2); font-weight: 100 900; }
+* { box-sizing: border-box; margin: 0; } html, body { width: 1920px; height: 1080px; background: transparent; font-family: Inter, sans-serif; overflow: hidden; }
+svg { position: absolute; inset: 0; }
+.pill { position: absolute; left: 50%; bottom: 58px; transform: translateX(-50%); background: #1b1b1f; color: #fff; font-size: 40px; font-weight: 650; letter-spacing: -.01em; padding: 20px 40px; border-radius: 999px; white-space: nowrap; box-shadow: 0 10px 30px rgba(40, 20, 10, .35); }
+.badge { position: absolute; right: 150px; top: 22px; font-size: 25px; font-weight: 750; padding: 11px 24px; border-radius: 999px; color: #fff; box-shadow: 0 6px 18px rgba(40, 20, 10, .28); }
+.badge.ai { background: #0b6bcb; } .badge.you { background: #1b1b1f; } .badge i { display: inline-block; width: 12px; height: 12px; border-radius: 50%; background: #ff5b4d; margin-right: 10px; vertical-align: 2px; font-style: normal; }
+.brand { position: absolute; left: 150px; top: 26px; font-size: 25px; font-weight: 800; color: #5a3524; letter-spacing: -.01em; }
+</style><body><script>
+const q = new URLSearchParams(location.search); const cap = q.get('c') || ''; const x = q.get('x');
+// 暖色の背景に、角の丸い窓の穴をあける (穴の下に動画が見える)
+document.body.innerHTML = `<svg viewBox="0 0 1920 1080"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fbe4d3"/><stop offset=".55" stop-color="#f6cdb4"/><stop offset="1" stop-color="#f2bfa6"/></linearGradient>
+  <mask id="m"><rect width="1920" height="1080" fill="#fff"/><rect x="120" y="74" width="1680" height="945" rx="20" fill="#000"/></mask><filter id="s" x="-10%" y="-10%" width="120%" height="130%"><feGaussianBlur stdDeviation="22"/></filter></defs>
+  <rect width="1920" height="1080" fill="url(#g)" mask="url(#m)"/><g mask="url(#m)"><rect x="130" y="96" width="1660" height="945" rx="24" fill="rgba(90,40,20,.38)" filter="url(#s)"/></g>
+  <rect x="120" y="74" width="1680" height="945" rx="20" fill="none" stroke="rgba(255,255,255,.75)" stroke-width="2"/></svg>
+  <div class="brand">Promise Factory</div>` + (x ? `<div class="badge ai">AI agents working · ▶▶ ×${x}</div>` : `<div class="badge you"><i></i>Live · real clicks</div>`) + (cap ? `<div class="pill">${cap}</div>` : '');
+</script></body></html>
