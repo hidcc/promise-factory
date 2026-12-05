@@ -2,6 +2,7 @@
 mod access;
 mod agents;
 mod factory;
+mod live;
 /// 関所は別のクレート (gate/)。Workers では同じコードを WASM で使う
 mod lifecycle {
     pub use pf_gate::*;
@@ -208,7 +209,7 @@ async fn state(State(app): State<Shared>, P(pid): P<String>, h: HeaderMap) -> Ap
     Ok(Json(json!({
         "me": { "email": u.email, "name": u.name, "role": role, "realRole": u.role },
         "project": { "id": p.id, "name": p.name, "kind": p.kind, "docName": p.doc_name, "docText": p.doc_text, "startCmd": p.start_cmd },
-        "job": job, "ingest": ingest, "notebook": notebook, "changes": changes,
+        "job": job, "live": live::recent(&pid, 80), "working": if job.is_none() { vec![] } else { live::working(&pid) }, "ingest": ingest, "notebook": notebook, "changes": changes,
         "strategy": p.strategy, "metrics": app.metrics(&p, None).await,
         "events": store::events_list(&app.db, &pid).await?, "runs": store::runs_list(&app.db, &pid).await?,
         "maxRepairs": lifecycle::MAX_REPAIRS,

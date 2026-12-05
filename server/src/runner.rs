@@ -247,6 +247,7 @@ pub async fn run_promises(base: &str, promises: &[(String, Vec<Case>)]) -> Vec<P
             results.push(run_case(&client, base, c).await);
         }
         let ok = !results.is_empty() && results.iter().all(|c| c.ok);
+        crate::live::here("check", &format!("{} {id}: 確認例 {} 個を実行。{}", if ok { "✓" } else { "✕" }, results.len(), if ok { "すべて合格" } else { "不合格あり" }));
         out.push(PromiseResult { id: id.clone(), ok, ran: results.len(), cases: results, error: None });
     }
     out

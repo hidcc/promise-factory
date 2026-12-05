@@ -1,6 +1,7 @@
 //! 流れを進める側。係に必要な情報だけを詰めて渡し、返ってきたものを関所に通して次へ進める。
 
 use crate::agents::{self, Agent, Builder, BuilderBrief, Explainer, ExplainerBrief, Llm, Planner, PlannerBrief, Reader, ReaderBrief, Strategist, StrategistBrief};
+use crate::live;
 use crate::lifecycle::{self, Event, Life, Role, Status};
 use crate::runner::{self, Case, PromiseResult};
 use crate::store::{self, Ch, Project};
@@ -71,6 +72,7 @@ impl App {
         if let Some(j) = self.jobs.lock().unwrap().get_mut(pid) {
             j.step = step.to_string();
         }
+        live::note(pid, "orchestrator", "step", step);
     }
 
     async fn log(&self, pid: &str, actor: &str, kind: &str, body: &str) {
@@ -80,7 +82,12 @@ impl App {
     /// 係に頼み、その実行を記録する
     async fn ask<A: Agent>(&self, pid: &str, agent: &A, brief: &A::Brief) -> Result<A::Report> {
         let started = Instant::now();
-        let out = agents::dispatch(&self.llm, agent, brief).await;
+        live::note(pid, A::CARD.role, "start", &format!("仕事を受け取りました ({})", A::CARD.sees.join("・")));
+        let out = live::CTX.scope((pid.to_string(), A::CARD.role.to_string()), agents::dispatch(&self.llm, agent, brief)).await;
+        match &out {
+            Ok(_) => live::note(pid, A::CARD.role, "done", &format!("{} を返しました ({} 秒)", A::CARD.returns, started.elapsed().as_secs())),
+            Err(e) => live::note(pid, A::CARD.role, "fail", &format!("失敗しました: {e}")),
+        }
         let (model, note) = match &out {
             Ok((_, a)) => (a.model.clone(), String::new()),
             Err(e) => (String::new(), e.to_string()),
@@ -143,11 +150,15 @@ impl App {
     /// 実行係: 見本とは別に立てたアプリで確認例を実行する
     async fn verify_dir(&self, p: &Project, dir: &Path, list: &[(String, Vec<Case>)]) -> Vec<PromiseResult> {
         let port = p.port_base + 3;
+        let total: usize = list.iter().map(|(_, c)| c.len()).sum();
+        live::note(&p.id, "verifier", "start", &format!("{}検証用のアプリを起動して、約束 {} 個・確認例 {total} 個を実行します", if self.sandbox { "隔離した環境 (Docker) で" } else { "" }, list.len()));
         let out = match self.start_app(dir, port, &p.start_cmd).await {
-            Ok(()) => runner::run_promises(&format!("http://127.0.0.1:{port}"), list).await,
+            Ok(()) => live::CTX.scope((p.id.clone(), "verifier".into()), runner::run_promises(&format!("http://127.0.0.1:{port}"), list)).await,
             Err(e) => list.iter().map(|(id, _)| PromiseResult { id: id.clone(), ok: false, ran: 0, cases: vec![], error: Some(e.to_string()) }).collect(),
         };
         self.stop_app(port).await;
+        let ok = out.iter().filter(|r| r.ok).count();
+        live::note(&p.id, "verifier", if ok == out.len() { "done" } else { "fail" }, &format!("約束 {} 個のうち {ok} 個が合格", out.len()));
         out
     }
 
@@ -359,6 +370,7 @@ impl App {
             return self.snapshot_context(pid).await;
         }
         let promises = store::promises_list(&self.db, pid).await?;
+        live::note(pid, "watcher", "start", "業務アプリの今の設定を、控えと比べています");
         let mut items = Vec::new();
         for (key, old) in old_cfg.as_object().into_iter().flatten() {
             let (Some(a), Some(b)) = (old.as_array(), now_cfg[key].as_array()) else { continue };
@@ -374,6 +386,7 @@ impl App {
             }
         }
         let checked = old_cfg.as_object().map(|o| o.values().filter_map(|v| v.as_array().map(|a| a.len())).sum::<usize>()).unwrap_or(0);
+        live::note(pid, "watcher", "done", &if items.is_empty() { format!("設定の値 {checked} 個を確かめました。控えとの差はありません") } else { format!("設定の変更を {} 件見つけました。頼っているコードと約束を示します", items.len()) });
         if items.is_empty() {
             st["drift"] = json!({ "at": now(), "items": [], "checked": checked });
         } else {
@@ -438,6 +451,7 @@ impl App {
             bail!("日を進められませんでした: {}", String::from_utf8_lossy(&out.stderr).chars().take(300).collect::<String>());
         }
         let m = self.metrics(&p, Some(from)).await.ok_or(anyhow!("業務アプリの数字を読めません"))?;
+        live::note(pid, "measurer", "start", "業務アプリの実データから、この期間の数字を読んでいます");
         let sample = m["sample"].as_i64().unwrap_or(0);
         let value_of = |key: &str| m["metrics"].as_array().and_then(|a| a.iter().find(|x| x["key"] == key)).and_then(|x| x["value"].as_f64());
         let mut features = Vec::new();
@@ -461,6 +475,7 @@ impl App {
             };
             ch.data["outcome"]["result"] = json!({ "verdict": verdict, "value": value, "sample": sample, "from": from, "to": m["now"], "at": now(), "upliftAmount": uplift });
             store::change_put(&self.db, &ch).await?;
+            live::note(pid, "measurer", "done", &format!("{}: 基準 {} → 実測 {} (目標 {})。判定「{}」", s(&o, "label"), baseline, value, target, verdict));
             self.log(pid, "計測係", "効果の判定", &format!("{}「{}」: {} が基準 {} → 実測 {} (目標 {}、{} 件)。判定は「{}」", ch.id, s(&o, "title"), s(&o, "label"), baseline, value, target, sample, verdict)).await;
             features.push(json!(s(&o, "title")));
         }
@@ -554,6 +569,10 @@ impl App {
         let plan = json!({ "understanding": draft.understanding, "kind": draft.kind, "impact": draft.impact, "question": draft.question, "targets": targets });
         let has_targets = !targets.is_empty();
         let reasons = if has_targets { Self::judge(&p.general, &promises, &plan) } else { vec![] };
+        if has_targets {
+            live::note(pid, "gatekeeper", "start", "計画を、約束ごとの「現場で変えてよい範囲」と照らしています");
+            live::note(pid, "gatekeeper", "done", &if reasons.is_empty() { "範囲の中です。現場の判断で進められます".to_string() } else { format!("範囲の外です。管理者に回します: {}", reasons.join(" / ")) });
+        }
         ch.data["plan"] = plan;
         ch.life = lifecycle::step(ch.life, Event::PlanReady(has_targets, reasons.is_empty())).ok_or(anyhow!("計画を受け取れる状態ではありません"))?;
         match ch.life.status {
@@ -818,6 +837,7 @@ impl App {
         }
         p.version += 1;
         store::project_put(&self.db, &p).await?;
+        live::note(pid, "librarian", "done", &format!("{} を第 {} 版として記録しました (約束・証跡・git)", ch.id, p.version));
         ch.data["confirmedBy"] = json!(by);
         ch.data["confirmedAt"] = json!(now());
         ch.data["releasedVersion"] = json!(p.version);

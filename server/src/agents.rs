@@ -115,7 +115,8 @@ impl Llm {
         let effort = std::env::var("PF_OPENAI_EFFORT").unwrap_or_default();
         let mut input = serde_json::json!([{ "role": "user", "content": prompt }]);
         let mut previous: Option<String> = None;
-        for _ in 0..40 {
+        for round in 0..40 {
+            crate::live::here("think", if round == 0 { "渡された情報を読んで、考えています" } else { "道具の結果を見て、続きを考えています" });
             let mut body = serde_json::json!({ "model": model, "instructions": system, "input": input });
             if with_tools {
                 body["tools"] = tool_defs.clone();
@@ -143,6 +144,13 @@ impl Llm {
             let mut outs = Vec::new();
             for c in calls {
                 let args: Value = serde_json::from_str(c["arguments"].as_str().unwrap_or("{}")).unwrap_or(Value::Null);
+                let path = args["path"].as_str().unwrap_or("");
+                crate::live::here("tool", &match c["name"].as_str().unwrap_or("") {
+                    "list_files" => "作業フォルダのファイルの一覧を見ています".to_string(),
+                    "read_file" => format!("読んでいます: {path}"),
+                    "write_file" => format!("書き換えています: {path}"),
+                    other => format!("道具: {other}"),
+                });
                 let out = Self::run_tool(&dir, c["name"].as_str().unwrap_or(""), &args);
                 outs.push(serde_json::json!({ "type": "function_call_output", "call_id": c["call_id"], "output": out.chars().take(60000).collect::<String>() }));
             }
