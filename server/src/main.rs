@@ -128,7 +128,7 @@ where
         if jobs.contains_key(pid) {
             return Err(bad("別の処理が動いています。終わるまでお待ちください"));
         }
-        jobs.insert(pid.to_string(), Job { label: label.to_string(), step: String::new(), started: Instant::now() });
+        jobs.insert(pid.to_string(), Job { label: live::tr(label), step: String::new(), started: Instant::now() });
     }
     let (app, pid, cid) = (app.clone(), pid.to_string(), cid.map(String::from));
     tokio::spawn(async move {

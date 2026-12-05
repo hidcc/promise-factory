@@ -1,0 +1,28 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><style>
+@font-face { font-family: Inter; src: url(inter.woff2); font-weight: 100 900; }
+* { box-sizing: border-box; margin: 0; } html, body { width: 1920px; height: 1080px; font-family: Inter, sans-serif; background: #031d40; color: #fff; overflow: hidden; }
+.s { position: absolute; inset: 0; padding: 96px 120px; display: none; } .s.on { display: block; }
+.tag { font-size: 24px; letter-spacing: .16em; font-weight: 700; color: #7cc4ff; } h1 { font-size: 92px; font-weight: 800; letter-spacing: -.03em; line-height: 1.06; margin-top: 30px; max-width: 1560px; } h1 em { font-style: normal; color: #7cc4ff; }
+.lead { font-size: 38px; color: #b9dcff; margin-top: 28px; max-width: 1500px; line-height: 1.3; }
+.cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 28px; margin-top: 64px; } .card { background: #0b2f5e; border: 2px solid #2a5a94; border-radius: 20px; padding: 36px 38px; min-height: 330px; }
+.card .n { font-size: 22px; letter-spacing: .14em; font-weight: 800; color: #7cc4ff; } .card h3 { font-size: 44px; font-weight: 800; margin-top: 14px; letter-spacing: -.01em; } .card p { font-size: 28px; line-height: 1.38; margin-top: 16px; color: #d6e9ff; }
+.card.w { background: #fff; color: #031d40; border-color: #fff; } .card.w p { color: #24456f; } .card.w .n { color: #0176d3; }
+.flow { display: flex; align-items: center; gap: 5px; margin-top: 60px; flex-wrap: nowrap; white-space: nowrap; } .flow .b { border-radius: 12px; padding: 16px 12px; font-size: 21px; font-weight: 700; background: #0176d3; } .flow .b.r { background: #fff; color: #031d40; } .flow .a { font-size: 24px; color: #7cc4ff; font-weight: 800; }
+.flow .grp { border: 2px dashed #7cc4ff; border-radius: 18px; padding: 12px; display: flex; flex-direction: column; gap: 8px; } .flow .grp .b { padding: 8px 14px; font-size: 20px; }
+.legend { display: flex; gap: 34px; margin-top: 30px; font-size: 26px; color: #d6e9ff; } .legend i { display: inline-block; width: 22px; height: 22px; border-radius: 6px; background: #0176d3; vertical-align: -3px; margin-right: 10px; } .legend i.r { background: #fff; }
+.stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 28px; margin-top: 46px; } .stat b { font-size: 70px; white-space: nowrap; font-weight: 850; letter-spacing: -.03em; display: block; } .stat span { font-size: 27px; color: #b9dcff; line-height: 1.3; display: block; margin-top: 6px; }
+.foot { position: absolute; left: 120px; bottom: 70px; font-size: 22px; color: #7f9cc0; }
+</style><body>
+<section class="s" id="s1"><div class="tag">PROMISE FACTORY · THE PROBLEM</div><h1>The FDE ships the system. <em>Then the FDE leaves.</em></h1>
+<div class="cards"><div class="card"><div class="n">01</div><h3>Rules live in a PDF</h3><p>The business rules agreed at launch sit in a handover document. Nothing checks that the app still follows them.</p></div>
+<div class="card"><div class="n">02</div><h3>Every change is a risk</h3><p>Non-engineers cannot change the system safely, so it stops improving the day the builders walk out.</p></div>
+<div class="card"><div class="n">03</div><h3>Nobody owns the outcome</h3><p>A vendor’s FDE is paid when your bill grows — not when your business does.</p></div></div><div class="foot">30-second overview · 1 / 3</div></section>
+<section class="s" id="s2"><div class="tag">PROMISE FACTORY · THE IDEA</div><h1>An FDE that stays: <em>strategy, engineering and accountability</em> in one loop.</h1>
+<div class="cards"><div class="card w"><div class="n">PROMISES</div><h3>Keep it true</h3><p>Reads the handover document and turns each rule into a promise with test cases, run against the live app.</p></div>
+<div class="card w"><div class="n">FACTORY</div><h3>Keep it growing</h3><p>Proposes the next feature ranked by revenue, then a team of AI agents builds it — without breaking a single promise.</p></div>
+<div class="card w"><div class="n">LOOP</div><h3>Keep it honest</h3><p>Measures the result on real data, and watches for drift when someone changes a setting.</p></div></div><div class="foot">30-second overview · 2 / 3</div></section>
+<section class="s" id="s3"><div class="tag">PROMISE FACTORY · HOW IT WORKS</div><h1>AI agents build. <em>Rules decide.</em></h1>
+<div class="flow"><div class="b">Strategist</div><div class="a">→</div><div class="b">Planner</div><div class="a">→</div><div class="b r">Scope gate</div><div class="a">→</div><div class="b">Architect</div><div class="a">→</div><div class="grp"><div class="b">DB engineer</div><div class="b">Backend engineer</div><div class="b">Frontend engineer</div></div><div class="a">→</div><div class="b">Reviewer</div><div class="a">→</div><div class="b r">Safety gate</div><div class="a">→</div><div class="b r">Promise tests</div><div class="a">→</div><div class="b r">Human approves</div></div>
+<div class="legend"><span><i></i>AI agent — each sees only its brief and writes only its own files</span><span><i class="r"></i>Not an AI — scope, safety and pass / fail</span></div>
+<div class="stats"><div class="stat"><b>10 + 7</b><span>AI agents and rule-based agents, run by one orchestrator</span></div><div class="stat"><b>0</b><span>pass / fail decisions made by an AI</span></div><div class="stat"><b>¥1.3M → ¥13.3M</b><span>revived-deal revenue per 30 days in the demo (fictional data)</span></div></div><div class="foot">30-second overview · 3 / 3</div></section>
+<script>document.getElementById(new URLSearchParams(location.search).get('s') || 's1').classList.add('on');</script></body></html>

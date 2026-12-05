@@ -243,7 +243,10 @@ impl Llm {
 
 /// 係に仕事を頼む。返事を読めなければ 1 回だけやり直す
 pub async fn dispatch<A: Agent>(llm: &Llm, agent: &A, brief: &A::Brief) -> Result<(A::Report, Answer)> {
-    let system = agent.system();
+    let mut system = agent.system();
+    if crate::live::en() {
+        system.push_str("\n\nLanguage: write every human-readable string you return (titles, statements, labels, reasons, explanations, summaries) in clear, plain English, even though the source material is Japanese. Exceptions: quote sentences from the source document verbatim in their original language (a quote must match the document character for character), and keep IDs, API paths, field names, user IDs and values that the app itself stores or compares exactly as they are.");
+    }
     let prompt = agent.prompt(brief);
     let mut last = anyhow!("返事がありません");
     for _ in 0..2 {

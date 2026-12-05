@@ -70,7 +70,7 @@ impl App {
 
     pub fn job_step(&self, pid: &str, step: &str) {
         if let Some(j) = self.jobs.lock().unwrap().get_mut(pid) {
-            j.step = step.to_string();
+            j.step = live::tr(step);
         }
         live::note(pid, "orchestrator", "step", step);
     }
@@ -262,7 +262,8 @@ impl App {
         if !res.status().is_success() {
             return None;
         }
-        let v: Value = res.json().await.ok()?;
+        let mut v: Value = res.json().await.ok()?;
+        live::tr_labels(&mut v);
         v["metrics"].is_array().then_some(v)
     }
 
