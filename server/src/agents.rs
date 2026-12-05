@@ -64,7 +64,7 @@ impl Llm {
     pub fn from_env() -> Llm {
         let key = std::env::var("OPENAI_API_KEY").unwrap_or_default();
         if !key.trim().is_empty() && std::env::var("PF_LLM").map(|x| x != "claude").unwrap_or(true) {
-            return Llm::OpenAi { key: key.trim().to_string(), model: std::env::var("PF_OPENAI_MODEL").unwrap_or_else(|_| "gpt-4.1".into()), base: std::env::var("OPENAI_BASE_URL").unwrap_or_else(|_| "https://api.openai.com/v1".into()) };
+            return Llm::OpenAi { key: key.trim().to_string(), model: std::env::var("PF_OPENAI_MODEL").unwrap_or_else(|_| "gpt-6.2-sol".into()), base: std::env::var("OPENAI_BASE_URL").unwrap_or_else(|_| "https://api.openai.com/v1".into()) };
         }
         Llm::ClaudeCli { model: std::env::var("PF_MODEL").unwrap_or_else(|_| "sonnet".into()) }
     }
@@ -104,37 +104,49 @@ impl Llm {
     }
 
     async fn ask_openai(key: &str, model: &str, base: &str, system: &str, prompt: &str, cwd: Option<PathBuf>, tools: &str) -> Result<String> {
+        // responses の口を使う (新しいモデルは、道具と推論の併用がこちらでしかできない)。続きは previous_response_id でつなぐ
         let client = reqwest::Client::new();
-        let mut messages = vec![serde_json::json!({ "role": "system", "content": system }), serde_json::json!({ "role": "user", "content": prompt })];
         let with_tools = !tools.is_empty() && cwd.is_some();
         let tool_defs = serde_json::json!([
-            { "type": "function", "function": { "name": "list_files", "description": "作業フォルダの中のファイルの一覧", "parameters": { "type": "object", "properties": {} } } },
-            { "type": "function", "function": { "name": "read_file", "description": "作業フォルダの中のファイルを読む", "parameters": { "type": "object", "properties": { "path": { "type": "string" } }, "required": ["path"] } } },
-            { "type": "function", "function": { "name": "write_file", "description": "作業フォルダの中のファイルを、渡した中身で丸ごと書き換える", "parameters": { "type": "object", "properties": { "path": { "type": "string" }, "content": { "type": "string" } }, "required": ["path", "content"] } } }
+            { "type": "function", "name": "list_files", "description": "作業フォルダの中のファイルの一覧", "parameters": { "type": "object", "properties": {} } },
+            { "type": "function", "name": "read_file", "description": "作業フォルダの中のファイルを読む", "parameters": { "type": "object", "properties": { "path": { "type": "string" } }, "required": ["path"] } },
+            { "type": "function", "name": "write_file", "description": "作業フォルダの中のファイルを、渡した中身で丸ごと書き換える", "parameters": { "type": "object", "properties": { "path": { "type": "string" }, "content": { "type": "string" } }, "required": ["path", "content"] } }
         ]);
+        let effort = std::env::var("PF_OPENAI_EFFORT").unwrap_or_default();
+        let mut input = serde_json::json!([{ "role": "user", "content": prompt }]);
+        let mut previous: Option<String> = None;
         for _ in 0..40 {
-            let mut body = serde_json::json!({ "model": model, "messages": messages });
+            let mut body = serde_json::json!({ "model": model, "instructions": system, "input": input });
             if with_tools {
                 body["tools"] = tool_defs.clone();
             }
-            let res = client.post(format!("{base}/chat/completions")).bearer_auth(key).json(&body).timeout(Duration::from_secs(300)).send().await.map_err(|e| anyhow!("AI を呼び出せませんでした: {e}"))?;
+            if !effort.is_empty() {
+                body["reasoning"] = serde_json::json!({ "effort": effort });
+            }
+            if let Some(id) = &previous {
+                body["previous_response_id"] = serde_json::json!(id);
+            }
+            let res = client.post(format!("{base}/responses")).bearer_auth(key).json(&body).timeout(Duration::from_secs(300)).send().await.map_err(|e| anyhow!("AI を呼び出せませんでした: {e}"))?;
             let status = res.status();
             let v: Value = res.json().await?;
             if !status.is_success() {
                 bail!("AI がエラーを返しました ({status}): {}", v["error"]["message"].as_str().unwrap_or("").chars().take(300).collect::<String>());
             }
-            let msg = v["choices"][0]["message"].clone();
-            let calls = msg["tool_calls"].as_array().cloned().unwrap_or_default();
+            let items = v["output"].as_array().cloned().unwrap_or_default();
+            let calls: Vec<&Value> = items.iter().filter(|x| x["type"] == "function_call").collect();
             if calls.is_empty() {
-                return Ok(msg["content"].as_str().unwrap_or("").to_string());
+                let text: String = items.iter().filter(|x| x["type"] == "message").flat_map(|x| x["content"].as_array().cloned().unwrap_or_default()).filter_map(|c| c["text"].as_str().map(str::to_string)).collect::<Vec<_>>().join("\n");
+                return Ok(text);
             }
-            messages.push(msg);
-            let dir = cwd.clone().unwrap();
+            previous = v["id"].as_str().map(str::to_string);
+            let dir = cwd.clone().unwrap_or_default();
+            let mut outs = Vec::new();
             for c in calls {
-                let args: Value = serde_json::from_str(c["function"]["arguments"].as_str().unwrap_or("{}")).unwrap_or(Value::Null);
-                let out = Self::run_tool(&dir, c["function"]["name"].as_str().unwrap_or(""), &args);
-                messages.push(serde_json::json!({ "role": "tool", "tool_call_id": c["id"], "content": out.chars().take(60000).collect::<String>() }));
+                let args: Value = serde_json::from_str(c["arguments"].as_str().unwrap_or("{}")).unwrap_or(Value::Null);
+                let out = Self::run_tool(&dir, c["name"].as_str().unwrap_or(""), &args);
+                outs.push(serde_json::json!({ "type": "function_call_output", "call_id": c["call_id"], "output": out.chars().take(60000).collect::<String>() }));
             }
+            input = Value::Array(outs);
         }
         bail!("AI の作業が、決めた回数の中で終わりませんでした")
     }
