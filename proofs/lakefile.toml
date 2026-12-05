@@ -1,0 +1,9 @@
+name = "PromiseFactory"
+defaultTargets = ["PromiseFactory", "export"]
+
+[[lean_lib]]
+name = "PromiseFactory"
+
+[[lean_exe]]
+name = "export"
+root = "Export"

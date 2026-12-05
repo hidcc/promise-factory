@@ -1,0 +1,461 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Promise Factory</title>
+<style>
+  [hidden] { display: none !important; }
+  /* 色・寸法は Salesforce Lightning Design System (公開されている CSS) の値を参考にしている */
+  :root {
+    --text: #181818; --weak: #444; --faint: #5c5c5c; --bg: #f3f3f3; --surface: #fff; --border: #c9c9c9; --line: #e5e5e5;
+    --brand: #0176d3; --brand-dark: #014486; --accent: #1b96ff; --brand-bg: #eef4ff;
+    --ok: #2e844a; --ok-bg: #ebf7e6; --ng: #ba0517; --ng-strong: #ea001e; --ng-bg: #fef1ee; --warn: #8c4b02; --warn-strong: #fe9339; --warn-bg: #fef4e6;
+    --done: #3ba755; --todo: #ecebea; --shadow: 0 2px 2px 0 rgba(0,0,0,.1);
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Hiragino Sans", "Yu Gothic", YuGothic, "Noto Sans JP", sans-serif; font-size: 14px; line-height: 1.6; color: var(--text); background: var(--bg); overflow-wrap: anywhere; }
+  a { color: var(--brand); }
+  button, input, select, textarea { font: inherit; color: inherit; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  .global { height: 50px; background: var(--surface); box-shadow: 0 2px 4px rgba(0,0,0,.07); display: flex; align-items: center; gap: 16px; padding: 0 24px; position: relative; z-index: 2; }
+  .global .logo { font-weight: 700; font-size: 16px; display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+  .global .logo::before { content: ""; width: 24px; height: 24px; border-radius: 4px; background: var(--brand); display: inline-block; }
+  .seg { display: inline-flex; border: 1px solid var(--border); border-radius: 4px; overflow: hidden; background: var(--surface); }
+  .seg button { border: 0; background: none; padding: 4px 16px; min-height: 32px; cursor: pointer; border-left: 1px solid var(--border); }
+  .seg button:first-child { border-left: 0; }
+  .seg button[aria-pressed=true] { background: var(--brand-dark); color: #fff; font-weight: 700; }
+  .global .right { margin-left: auto; display: flex; align-items: center; gap: 12px; }
+  .who { display: flex; align-items: center; gap: 8px; }
+  .avatar { width: 32px; height: 32px; border-radius: 50%; background: var(--brand-dark); color: #fff; display: grid; place-items: center; font-weight: 700; }
+  .who small { display: block; color: var(--faint); line-height: 1.2; }
+  .who b { display: block; line-height: 1.3; }
+
+  .context { height: 40px; background: var(--surface); border-bottom: 3px solid var(--accent); display: flex; align-items: stretch; padding-left: 24px; overflow-x: auto; }
+  .context .app { font-size: 16px; display: flex; align-items: center; padding-right: 24px; white-space: nowrap; gap: 8px; }
+  .context .app select { border: 1px solid var(--border); border-radius: 4px; padding: 2px 8px; background: var(--surface); }
+  .context nav { display: flex; }
+  .context nav a { display: flex; align-items: center; padding: 0 16px; color: var(--text); text-decoration: none; white-space: nowrap; border-top: 3px solid transparent; }
+  .context nav a:hover { background: rgba(21,137,238,.1); }
+  .context nav a[aria-current=page] { background: rgba(21,137,238,.1); border-top-color: var(--accent); font-weight: 700; }
+  .context nav .count { margin-left: 6px; background: var(--ng-strong); color: #fff; border-radius: 999px; padding: 0 7px; font-size: 12px; font-weight: 700; }
+
+  #busy { display: none; background: var(--brand-bg); border-bottom: 1px solid var(--border); padding: 6px 24px; font-weight: 700; }
+  #busy.on { display: block; }
+  #busy::before { content: ""; display: inline-block; width: 12px; height: 12px; margin-right: 8px; border: 2px solid var(--brand); border-right-color: transparent; border-radius: 50%; animation: spin .9s linear infinite; vertical-align: -1px; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { #busy::before { animation: none; } }
+  #toast { display: none; margin: 12px 16px 0; padding: 8px 16px; border-radius: 4px; background: var(--ng-strong); color: #fff; font-weight: 700; }
+  #toast.on { display: block; }
+  .demo-strip { background: var(--warn-bg); border-bottom: 1px solid var(--warn-strong); padding: 6px 24px; color: var(--warn); display: flex; gap: 16px; align-items: center; flex-wrap: wrap; }
+
+  main { padding: 12px 16px 48px; }
+  .pagehead { background: var(--bg); border: 1px solid var(--border); border-radius: 4px; box-shadow: var(--shadow); padding: 16px; margin-bottom: 12px; display: flex; gap: 16px; align-items: flex-start; flex-wrap: wrap; }
+  .pagehead .icon { width: 36px; height: 36px; border-radius: 4px; background: var(--brand); color: #fff; display: grid; place-items: center; font-weight: 700; flex: none; }
+  .pagehead .kind { color: var(--weak); font-size: 13px; line-height: 1.2; }
+  .pagehead h1 { font-size: 18px; line-height: 1.25; margin: 0; }
+  .pagehead .actions { margin-left: auto; display: flex; gap: 8px; flex-wrap: wrap; }
+  .fields { display: flex; gap: 32px; flex-wrap: wrap; width: 100%; padding-top: 12px; border-top: 1px solid var(--border); }
+  .fields div span { display: block; color: var(--weak); font-size: 13px; }
+
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 4px; box-shadow: var(--shadow); margin-bottom: 12px; }
+  .card > header { padding: 12px 16px; display: flex; align-items: center; gap: 8px; }
+  .card > header h2 { font-size: 16px; line-height: 1.25; margin: 0; }
+  .card > header .actions { margin-left: auto; display: flex; gap: 8px; }
+  .card > .body { padding: 0 16px 16px; }
+  .cols { display: grid; grid-template-columns: minmax(0, 2fr) minmax(320px, 1fr); gap: 12px; align-items: start; }
+  @media (max-width: 1100px) { .cols { grid-template-columns: minmax(0, 1fr); } }
+  h3 { font-size: 14px; margin: 16px 0 4px; }
+  p { margin: 0 0 8px; }
+  .weak { color: var(--weak); font-size: 13px; }
+
+  .btn { border: 1px solid var(--border); background: var(--surface); color: var(--brand); border-radius: 4px; padding: 0 16px; min-height: 32px; cursor: pointer; white-space: nowrap; }
+  .btn:hover { background: var(--bg); }
+  .btn.brand { background: var(--brand); border-color: var(--brand); color: #fff; }
+  .btn.brand:hover { background: var(--brand-dark); }
+  .btn.danger { color: var(--ng); }
+  .btn.big { min-height: 44px; font-weight: 700; }
+  .btn:disabled { background: var(--border); border-color: var(--border); color: var(--weak); cursor: not-allowed; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 12px; }
+  label { display: block; color: var(--weak); font-size: 13px; margin-bottom: 2px; }
+  input[type=text], input[type=number], textarea, select.in { width: 100%; border: 1px solid var(--border); border-radius: 4px; padding: 6px 12px; background: var(--surface); min-height: 32px; }
+  .form { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .form .wide { grid-column: 1 / -1; }
+
+  .badge { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight: 700; background: var(--todo); color: var(--text); white-space: nowrap; }
+  .badge.ok { background: var(--ok); color: #fff; }
+  .badge.ng { background: var(--ng-strong); color: #fff; }
+  .badge.warn { background: var(--warn-strong); color: var(--text); }
+  .badge.info { background: var(--brand-dark); color: #fff; }
+  .scoped { border: 1px solid var(--border); border-left-width: 4px; border-radius: 4px; padding: 12px 16px; margin: 8px 0 12px; }
+  .scoped.ok { border-left-color: var(--ok); background: var(--ok-bg); }
+  .scoped.ng { border-left-color: var(--ng-strong); background: var(--ng-bg); }
+  .scoped.warn { border-left-color: var(--warn-strong); background: var(--warn-bg); }
+  .scoped strong { display: block; }
+  .scoped ul { margin: 4px 0 0; padding-left: 20px; }
+
+  table { width: 100%; border-collapse: collapse; }
+  thead th { background: var(--bg); color: var(--weak); font-weight: 700; text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border); border-top: 1px solid var(--border); white-space: nowrap; font-size: 13px; }
+  tbody td { padding: 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  tbody tr.link { cursor: pointer; }
+  tbody tr.link:hover { background: var(--bg); }
+  td.nw { white-space: nowrap; }
+
+  /* Path: 進み具合を矢羽根で見せる */
+  .path { display: flex; list-style: none; margin: 0 0 12px; padding: 12px 16px; background: var(--surface); border: 1px solid var(--border); border-radius: 4px; box-shadow: var(--shadow); gap: 6px; overflow-x: auto; }
+  .path li { flex: 1; min-width: 104px; text-align: center; padding: 6px 8px 6px 20px; background: var(--todo); color: var(--text); font-size: 13px; white-space: nowrap; clip-path: polygon(0 0, calc(100% - 12px) 0, 100% 50%, calc(100% - 12px) 100%, 0 100%, 12px 50%); }
+  .path li:first-child { clip-path: polygon(0 0, calc(100% - 12px) 0, 100% 50%, calc(100% - 12px) 100%, 0 100%); border-radius: 16px 0 0 16px; padding-left: 12px; }
+  .path li.done { background: var(--done); color: #fff; }
+  .path li.now { background: var(--brand-dark); color: #fff; font-weight: 700; }
+  .path li.lost { background: var(--ng-strong); color: #fff; font-weight: 700; }
+  .path li.won { background: var(--ok); color: #fff; font-weight: 700; }
+
+  .ba { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .ba > div { border: 1px solid var(--border); border-radius: 4px; padding: 8px 12px; }
+  .ba .after { border: 2px solid var(--brand); }
+  .ba h4 { margin: 0 0 4px; font-size: 13px; color: var(--weak); }
+  @media (max-width: 800px) { .ba, .form { grid-template-columns: 1fr; } }
+  ul.cases { margin: 4px 0 8px; padding-left: 20px; }
+  ul.cases li { margin-bottom: 6px; }
+  ul.cases .lines { color: var(--weak); font-size: 13px; }
+  ul.cases .prob { color: var(--ng); font-size: 13px; font-weight: 700; }
+  blockquote { margin: 4px 0 8px; padding: 4px 12px; border-left: 4px solid var(--border); color: var(--weak); }
+  details { margin: 4px 0; }
+  summary { cursor: pointer; color: var(--brand); }
+  pre { background: var(--bg); border: 1px solid var(--border); border-radius: 4px; padding: 12px; font-size: 13px; line-height: 1.5; overflow: auto; max-height: 360px; white-space: pre-wrap; margin: 4px 0; }
+  pre.doc { font-family: inherit; max-height: 420px; }
+
+  .timeline { list-style: none; margin: 0; padding: 0; }
+  .timeline li { position: relative; padding: 0 0 12px 24px; }
+  .timeline li::before { content: ""; position: absolute; left: 5px; top: 6px; bottom: -6px; width: 2px; background: var(--line); }
+  .timeline li::after { content: ""; position: absolute; left: 0; top: 6px; width: 12px; height: 12px; border-radius: 50%; background: var(--brand); }
+  .timeline li:last-child::before { display: none; }
+  .timeline .meta { color: var(--weak); font-size: 12px; }
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 12px; }
+  .stat { border: 1px solid var(--border); border-radius: 4px; padding: 8px 12px; }
+  .stat b { font-size: 24px; line-height: 1.2; display: block; }
+  iframe { width: 100%; height: 620px; border: 1px solid var(--border); border-radius: 4px; background: #fff; }
+  .tabs { display: flex; border-bottom: 1px solid var(--border); margin-bottom: 12px; }
+  .tabs button { border: 0; background: none; padding: 8px 16px; cursor: pointer; border-bottom: 3px solid transparent; margin-bottom: -1px; }
+  .tabs button[aria-pressed=true] { border-bottom-color: var(--accent); font-weight: 700; }
+  .tabs button:disabled { color: var(--border); cursor: not-allowed; }
+  .samples { display: grid; gap: 4px; margin: 8px 0; }
+  .samples button { text-align: left; border: 1px solid var(--line); background: var(--surface); color: var(--brand); border-radius: 4px; padding: 4px 12px; cursor: pointer; }
+  .empty { text-align: center; padding: 32px 16px; color: var(--weak); }
+</style>
+</head>
+<body>
+<div class="global">
+  <div class="logo">Promise Factory</div>
+  <div class="seg" id="env" role="group" aria-label="環境"><button data-env="live">本番</button><button data-env="demo">デモ</button></div>
+  <div class="right">
+    <div class="seg" id="viewas" role="group" aria-label="デモでの見え方" hidden><button data-as="admin">管理者として見る</button><button data-as="employee">従業員として見る</button></div>
+    <div class="who"><div class="avatar" id="avatar"></div><div><b id="uname"></b><small id="urole"></small></div></div>
+  </div>
+</div>
+<div class="context">
+  <div class="app"><span id="appname"></span><select id="project" aria-label="プロジェクト" hidden></select></div>
+  <nav id="nav" aria-label="画面"></nav>
+</div>
+<div id="busy" role="status"></div>
+<div id="strip"></div>
+<div id="toast" role="alert"></div>
+<main id="page"></main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const yen = (n) => Number(n).toLocaleString('ja-JP');
+let ME = null, PROJECTS = [], S = null, CARDS = [], USERS = [];
+let env = localStorage.pfEnv || 'demo', viewAs = localStorage.pfViewAs || 'admin', pid = null, frameTab = 'live', lastKey = '';
+
+// ---------- 通信 ----------
+const headers = () => ({ 'content-type': 'application/json', ...(env === 'demo' ? { 'x-pf-view-as': viewAs } : {}) });
+async function api(path, data) {
+  const r = await fetch(path, { method: data === undefined ? 'GET' : 'POST', headers: headers(), body: data === undefined ? undefined : JSON.stringify(data) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || 'うまくいきませんでした');
+  return j;
+}
+function toast(msg) { $('toast').textContent = msg; $('toast').className = msg ? 'on' : ''; if (msg) setTimeout(() => toast(''), 6000); }
+async function act(path, data = {}) { try { toast(''); const r = await api(path, data); if (r.warning) toast(r.warning); await tick(true); return r; } catch (e) { toast(e.message); } }
+
+// ---------- 行き先 (#/画面/レコード) ----------
+const route = () => { const [tab, id] = location.hash.replace(/^#\/?/, '').split('/'); return { tab: tab || '', id: id ? decodeURIComponent(id) : '' }; };
+const go = (tab, id) => { location.hash = `#/${tab}${id ? '/' + encodeURIComponent(id) : ''}`; };
+const isAdmin = () => S ? S.me.role === 'admin' : ME?.role === 'admin';
+
+const NAV_EMPLOYEE = [['home', 'ホーム'], ['changes', '変更依頼'], ['promises', '約束'], ['app', '業務アプリ']];
+const NAV_ADMIN = [['setup', '文書と約束の登録'], ['queue', '判断待ち'], ['scope', '変えてよい範囲'], ['users', '利用者'], ['agents', 'エージェント'], ['audit', '監査の記録']];
+
+// ---------- 小さな部品 ----------
+const badge = (kind, text) => `<span class="badge ${kind}">${esc(text)}</span>`;
+const mark = (ok) => ok ? badge('ok', '✓ 合格') : badge('ng', '✕ 不合格');
+function statusBadge(c) {
+  const k = { confirmed: 'ok', passed: 'ok', failed: 'ng', errored: 'ng', escalated: 'warn', needsInfo: 'warn', awaitingPlan: 'info', building: 'info', planning: 'info' }[c.key] || '';
+  return badge(k, c.status);
+}
+function casesHtml(described, results) {
+  return `<ul class="cases">${(described || []).map((k, i) => {
+    const r = results?.[i];
+    const probs = r && !r.ok ? `<div class="prob">${r.steps.flatMap((s) => s.problems).map(esc).join('<br>')}</div>` : '';
+    return `<li>${r ? mark(r.ok) + ' ' : ''}${esc(k.label)}<div class="lines">${k.lines.map(esc).join('<br>')}</div>${probs}</li>`;
+  }).join('')}</ul>`;
+}
+function scopeText(p) {
+  const po = p.policy || {};
+  if (po.change === '現場') return po.range ? `現場で変えられる (${yen(po.range.min)}〜${yen(po.range.max)})` : '現場で変えられる';
+  if (po.fix === '現場') return '文書どおりに直すのは現場で可。中身の変更は管理者の判断';
+  return '変更は管理者の判断が要る';
+}
+const promiseState = (p) => p.status === '守られている' ? badge('ok', '✓ 守られている') : badge('ng', '✕ 未達');
+const card = (title, body, actions = '') => `<section class="card"><header><h2>${title}</h2><div class="actions">${actions}</div></header><div class="body">${body}</div></section>`;
+const pagehead = (icon, kind, title, actions = '', fields = '') => `<div class="pagehead"><div class="icon">${icon}</div><div><div class="kind">${esc(kind)}</div><h1>${esc(title)}</h1></div><div class="actions">${actions}</div>${fields ? `<div class="fields">${fields}</div>` : ''}</div>`;
+const field = (k, v) => `<div><span>${esc(k)}</span>${v}</div>`;
+const off = () => S?.job ? 'disabled' : '';
+const current = () => S.changes.find((c) => c.inProgress);
+
+// ================= 従業員の画面 =================
+const SAMPLES = ['上長の承認が必要な金額を 5 万円から 3 万円に変更してください', '10 万円以上の経費は、上長に加えて経理部長の承認も必要にしてください', '30 万円を超える経費を申請できないよう、文書どおりに直してください', '承認済みの経費も、あとから金額を修正できるようにしてください'];
+
+function pageHome() {
+  if (!S.notebook) return pagehead('変', '従業員の画面', '変更を頼む') + card('まだ使えません', `<div class="empty">このアプリの約束がまだ登録されていません。<br>管理者が開発担当の文書を読み込むと、ここから変更を頼めるようになります。${isAdmin() ? '<div class="row" style="justify-content:center"><a class="btn brand" href="#/setup" style="display:inline-flex;align-items:center;text-decoration:none">文書と約束の登録へ</a></div>' : ''}</div>`);
+  const cur = current(); const ps = S.notebook.promises; const busy = Boolean(cur) || Boolean(S.job);
+  const stats = `<div class="stats"><div class="stat"><span class="weak">アプリの版</span><b>第 ${S.notebook.version} 版</b></div><div class="stat"><span class="weak">約束</span><b>${ps.length}</b></div><div class="stat"><span class="weak">守られている</span><b style="color:var(--ok)">${ps.filter((p) => p.status === '守られている').length}</b></div><div class="stat"><span class="weak">未達</span><b style="color:${ps.some((p) => p.status !== '守られている') ? 'var(--ng)' : 'inherit'}">${ps.filter((p) => p.status !== '守られている').length}</b></div></div>`;
+  const compose = `<label for="req">どう変えたいかを、ふだんの言葉で書いてください</label><textarea id="req" rows="3" ${busy ? 'disabled' : ''}></textarea>
+    ${S.project.kind === 'demo' ? `<div class="samples">${SAMPLES.map((s) => `<button data-act="sample" data-text="${esc(s)}" ${busy ? 'disabled' : ''}>例: ${esc(s)}</button>`).join('')}</div>` : ''}
+    <div class="row"><button class="btn brand big" data-act="request" ${busy ? 'disabled' : ''}>変更を頼む</button>${cur ? `<span class="weak">進行中の変更 (${esc(cur.id)}) が終わると、次の依頼を出せます。</span>` : ''}</div>`;
+  const now = cur ? card('進行中の変更', `<table><tbody><tr class="link" data-go="changes/${esc(cur.id)}"><td class="nw"><a href="#/changes/${esc(cur.id)}">${esc(cur.id)}</a></td><td>${esc(cur.request)}</td><td class="nw">${statusBadge(cur)}</td></tr></tbody></table>`) : '';
+  return pagehead('変', '従業員の画面', '変更を頼む') + `<div class="cols"><div>${card('新しい依頼', compose)}${now}</div><div>${card('このアプリの今', stats)}${card('最近の記録', timeline(S.events.slice(0, 5)))}</div></div>`;
+}
+
+function pageChanges(id) {
+  if (id) { const c = S.changes.find((x) => x.id === id); if (c) return recordChange(c); }
+  const rows = S.changes.slice().reverse().map((c) => `<tr class="link" data-go="changes/${esc(c.id)}"><td class="nw"><a href="#/changes/${esc(c.id)}">${esc(c.id)}</a></td><td>${esc(c.request)}</td><td class="nw">${esc(c.by)}</td><td class="nw">${statusBadge(c)}</td><td class="nw">${esc(c.at)}</td></tr>`).join('');
+  return pagehead('変', '変更依頼', 'すべての変更依頼', `<a class="btn brand" href="#/home" style="display:inline-flex;align-items:center;text-decoration:none">新しい依頼</a>`) + `<section class="card">${rows ? `<table><thead><tr><th>番号</th><th>依頼</th><th>依頼した人</th><th>状態</th><th>日時</th></tr></thead><tbody>${rows}</tbody></table>` : '<div class="empty">まだ変更依頼はありません。</div>'}</section>`;
+}
+
+function pathHtml(c) {
+  const steps = ['計画', '計画の承認', 'AI の改修', '検証', '確定'];
+  const at = { planning: 0, needsInfo: 0, awaitingPlan: 1, escalated: 1, building: 2, failed: 3, passed: 4, confirmed: 5, discarded: -1, errored: -1 }[c.key];
+  const last = c.key === 'discarded' || c.key === 'errored' ? (c.results ? 3 : c.plan ? 1 : 0) : at;
+  return `<ol class="path" aria-label="進み具合">${steps.map((s, i) => {
+    let cls = i < last ? 'done' : '';
+    if (i === last) cls = c.key === 'failed' || c.key === 'errored' || c.key === 'discarded' ? 'lost' : 'now';
+    if (c.key === 'confirmed') cls = i === 4 ? 'won' : 'done';
+    const label = i === 1 && c.key === 'escalated' ? '管理者の判断待ち' : i === last && c.key === 'discarded' ? '取り下げ' : s;
+    return `<li class="${cls}" ${i === last ? 'aria-current="step"' : ''}>${cls === 'done' ? '✓ ' : ''}${esc(label)}</li>`;
+  }).join('')}</ol>`;
+}
+
+function targetHtml(t) {
+  const label = { 変更: '約束を変える', 追加: '新しい約束を足す', 実装: '約束は変えず、アプリを約束どおりに直す' }[t.action] || t.action;
+  const body = t.before && t.action !== '実装'
+    ? `<div class="ba"><div><h4>今</h4><p>${esc(t.before.statement)}</p>${casesHtml(t.beforeDescribed)}</div><div class="after"><h4>変えた後</h4><p>${esc(t.statement)}</p>${casesHtml(t.described)}</div></div>`
+    : `<div class="ba" style="grid-template-columns:1fr"><div class="after"><h4>${t.action === '実装' ? '守らせる約束 (文は変えません)' : '足す約束'}</h4><p>${esc(t.statement)}</p>${casesHtml(t.described)}</div></div>`;
+  return `<h3>${esc(t.id)} ${esc(t.title)} ${badge('', label)}</h3><p class="weak">${esc(t.reason)}</p>${body}`;
+}
+
+function resultsHtml(c) {
+  const total = c.results.reduce((n, r) => n + r.ran, 0);
+  return `<table><thead><tr><th>約束</th><th>区分</th><th>結果</th><th>実行した確認例</th></tr></thead><tbody>${c.results.map((r) => `<tr><td><b>${esc(r.id)}</b> ${esc(r.title)}</td><td class="nw">${esc(r.role)}</td><td class="nw">${r.ran === 0 ? badge('warn', '実行できず') : mark(r.ok)}</td>
+    <td>${r.error ? `<span style="color:var(--ng)">${esc(r.error)}</span>` : `<details data-key="r-${esc(c.id)}-${esc(r.id)}" ${r.ok ? '' : 'open'}><summary>${r.cases.filter((k) => k.ok).length} / ${r.ran} 個が合格</summary><ul class="cases">${r.cases.map((k) => `<li>${mark(k.ok)} ${esc(k.label)}${k.ok ? '' : `<div class="prob">${k.steps.flatMap((s) => s.problems).map(esc).join('<br>')}</div>`}</li>`).join('')}</ul></details>`}</td></tr>`).join('')}</tbody></table>
+    <p class="weak" style="margin-top:8px">${c.results.length} 個の約束、${total} 個の確認例を ${esc(c.verifiedAt)} に実行しました。合否は AI の申告ではなく、この実行結果で決めています。</p>`;
+}
+
+function recordChange(c) {
+  const k = c.key; const admin = isAdmin(); let main = ''; let actions = '';
+  if (k === 'planning') main += card('計画', '<p>計画係が、どの約束をどう変えるかの計画を作っています。</p>');
+  if (k === 'errored') main += `<div class="scoped ng"><strong>処理が止まりました</strong>${esc(c.error)}</div>`;
+  if (k === 'needsInfo') main += `<div class="scoped warn"><strong>計画を作れませんでした</strong>${esc(c.note)}</div>`;
+  if (k === 'escalated') {
+    main += `<div class="scoped warn"><strong>この変更は現場だけでは確定できません。管理者の判断を待っています</strong><ul>${c.escalation.map((r) => `<li>${esc(r)}</li>`).join('')}</ul>コードにはまだ手を付けていません。</div>`;
+    if (admin) actions += `<button class="btn brand" data-act="admin-approve" data-id="${c.id}" ${off()}>管理者として認めて改修を始める</button><button class="btn danger" data-act="admin-reject" data-id="${c.id}" ${off()}>認めない</button>`;
+  }
+  if (c.adminApprovedBy) main += `<div class="scoped warn"><strong>管理者 ${esc(c.adminApprovedBy)} が、現場の範囲を超える変更として認めました</strong></div>`;
+  if (c.adminRejectedBy) main += `<div class="scoped ng"><strong>管理者 ${esc(c.adminRejectedBy)} が認めませんでした</strong></div>`;
+  if (k === 'building') main += card('AI の改修と検証', `<p>${esc(S.job?.step || '作業中です')}。確定版のアプリには触れず、別の作業フォルダで直しています。</p>`);
+  if (c.results && ['passed', 'failed', 'confirmed'].includes(k)) {
+    let head = '';
+    if (k === 'passed') head = `<div class="scoped ok"><strong>✓ すべての約束が守られています</strong>下の「作業中の見本」で実際の画面を確かめてから確定できます。</div>`;
+    if (k === 'failed') head = `<div class="scoped ng"><strong>✕ 守られていない約束があります。この変更は確定できません</strong>${c.explanation ? esc(c.explanation) : ''}${c.faultInjected ? '<br>(これは、デモのためにわざと混ぜた不具合です)' : ''}</div>`;
+    if (k === 'confirmed') head = `<div class="scoped ok"><strong>✓ 確定しました (アプリは第 ${c.releasedVersion} 版)</strong>確定した人: ${esc(c.confirmedBy)} / ${esc(c.confirmedAt)}</div>`;
+    const notes = (c.builderNotes || []).map((n) => `<p><b>改修係の説明${n.repair ? ' (直し)' : ''}:</b> ${esc(n.text)}</p>`).join('');
+    main += card('検証の結果', head + resultsHtml(c) + notes + `<details data-key="diff-${c.id}"><summary>コードの差分 (エンジニア向け。読まなくても判断できます)</summary><pre>${esc(c.diff || '差分はありません')}</pre></details>`);
+    if (k === 'passed') actions += `<button class="btn brand" data-act="confirm" data-id="${c.id}" ${off()}>確定する</button>`;
+    if (k === 'failed') actions += `<button class="btn" disabled title="不合格の変更は確定できません">確定する</button>` + (c.life.repairs < S.maxRepairs ? `<button class="btn brand" data-act="repair" data-id="${c.id}" ${off()}>AI に直させて検証し直す (あと ${S.maxRepairs - c.life.repairs} 回)</button>` : '');
+    if (k === 'passed' && S.project.kind === 'demo') actions += `<button class="btn" data-act="fault" data-id="${c.id}" ${off()}>デモ用: わざと不具合を混ぜる</button>`;
+  }
+  if (c.plan && c.plan.targets.length) {
+    const body = `<p><b>受け取った内容:</b> ${esc(c.plan.understanding)}</p>${c.plan.targets.map(targetHtml).join('')}<p style="margin-top:8px"><b>ほかの約束への影響:</b> ${esc(c.plan.impact)}</p>`;
+    if (k === 'awaitingPlan') {
+      main += card('変更の計画', body + `<p class="weak">確認例は、変えた後に「こうなっていれば正しい」という例です。AI はこの例を書き換えられません。合っているかを見てから認めてください。</p>`);
+      actions += `<button class="btn brand" data-act="approve" data-id="${c.id}" ${off()}>この計画を認めて改修を始める</button>`;
+    } else main += card('変更の計画', `<details data-key="plan-${c.id}" ${k === 'escalated' ? 'open' : ''}><summary>計画を見る${c.planApprovedBy ? ` (認めた人: ${esc(c.planApprovedBy)})` : ''}</summary>${body}</details>`);
+  }
+  if (['needsInfo', 'awaitingPlan', 'escalated', 'passed', 'failed', 'errored'].includes(k)) actions += `<button class="btn" data-act="discard" data-id="${c.id}" ${off()}>取り下げる</button>`;
+  const side = (c.preview && ['passed', 'failed'].includes(k) ? card('作業中の見本', `<p class="weak">AI が直した後のアプリです。ここで試しても確定版には影響しません。</p><iframe title="作業中の見本" src="p/${pid}/preview/?t=${encodeURIComponent(c.verifiedAt)}" style="height:480px"></iframe>`) : '')
+    + card('この変更の記録', timeline(S.events.filter((e) => e.body.includes(c.id))));
+  const fields = field('状態', statusBadge(c)) + field('依頼した人', esc(c.by)) + field('日時', esc(c.at)) + field('AI の直しの回数', `${c.life.repairs} / ${S.maxRepairs}`) + field('直前の検証', c.results ? (c.life.lastVerifyPass ? '合格' : '不合格') : 'まだ');
+  return pagehead('変', `変更依頼 ${c.id}`, c.request, actions, fields) + pathHtml(c) + `<div class="cols"><div>${main}</div><div>${side}</div></div>`;
+}
+
+function pagePromises(id) {
+  if (!S.notebook) return pagehead('約', '約束', '約束の一覧') + `<section class="card"><div class="empty">まだ約束は登録されていません。</div></section>`;
+  const p = id && S.notebook.promises.find((x) => x.id === id);
+  if (p) {
+    const fields = field('状態', promiseState(p)) + field('版', `第 ${p.version} 版`) + field('区分', esc(p.category || '業務')) + field('変えられる人', esc(scopeText(p)));
+    const hist = (p.history || []).slice().reverse().map((h) => `<li><div class="meta">第 ${h.version} 版 / ${esc(h.until)} まで / ${esc(h.changeId)}</div>${esc(h.statement)}</li>`).join('');
+    return pagehead('約', `約束 ${p.id}`, p.title, '', fields) + `<div class="cols"><div>${card('約束', `<p style="font-size:16px">${esc(p.statement)}</p><h3>根拠の一文 (${esc(p.source?.section)})</h3><blockquote>「${esc(p.source?.quote)}」</blockquote><p class="weak">${p.source?.by ? `変更依頼で足された約束です (依頼: ${esc(p.source.by)})` : 'この一文が文書にあることを照合済みです。'}</p>`)}${card('確認例', casesHtml(p.described) + '<p class="weak">この例を実行して、約束が守られているかを確かめます。</p>')}</div><div>${card('これまでの版', hist ? `<ul class="timeline">${hist}</ul>` : '<p class="weak">まだ変更されていません。</p>')}</div></div>`;
+  }
+  const rows = S.notebook.promises.map((x) => `<tr class="link" data-go="promises/${esc(x.id)}"><td class="nw"><a href="#/promises/${esc(x.id)}">${esc(x.id)}</a></td><td><b>${esc(x.title)}</b><br><span class="weak">${esc(x.statement)}</span></td><td class="nw">${promiseState(x)}</td><td class="nw">第 ${x.version} 版</td><td>${esc(scopeText(x))}</td></tr>`).join('');
+  return pagehead('約', '約束', `${S.project.name} の約束`, '', field('版', `第 ${S.notebook.version} 版`) + field('もとの文書', esc(S.project.docName)) + field('認めた人', esc(S.notebook.acceptedBy)) + field('認めた日時', esc(S.notebook.acceptedAt))) + `<section class="card"><table><thead><tr><th>番号</th><th>約束</th><th>状態</th><th>版</th><th>変えられる人</th></tr></thead><tbody>${rows}</tbody></table></section>`;
+}
+
+function pageApp() {
+  const cur = S.notebook && current(); const hasPreview = Boolean(cur?.preview);
+  if (!hasPreview) frameTab = 'live';
+  return pagehead('ア', '業務アプリ', S.project.name) + `<section class="card"><div class="body" style="padding-top:8px"><div class="tabs"><button data-frame="live" aria-pressed="${frameTab === 'live'}">確定版 (今みんなが使う版)</button><button data-frame="preview" aria-pressed="${frameTab === 'preview'}" ${hasPreview ? '' : 'disabled'}>作業中 (改修後の見本)</button></div><iframe title="業務アプリ" src="p/${pid}/${frameTab}/?t=${S.notebook?.version || 0}-${encodeURIComponent(cur?.verifiedAt || '')}"></iframe></div></section>`;
+}
+
+// ================= 管理者の画面 =================
+function pageSetup() {
+  const ing = S.ingest;
+  if (S.notebook) {
+    return pagehead('文', '文書と約束の登録', S.project.name, S.project.kind === 'demo' ? `<button class="btn danger" data-act="reset" ${off()}>デモを最初からやり直す</button>` : `<a class="btn" href="#/new" style="display:inline-flex;align-items:center;text-decoration:none">別のアプリを登録する</a>`, field('状態', badge('ok', '✓ 登録済み')) + field('約束の数', String(S.notebook.promises.length)) + field('認めた人', esc(S.notebook.acceptedBy)) + field('認めた日時', esc(S.notebook.acceptedAt)))
+      + card('読み込んだ文書', `<h3>${esc(S.project.docName)}</h3><pre class="doc">${esc(S.project.docText)}</pre>`) ;
+  }
+  if (ing?.status === '確認待ち') {
+    const c = ing.candidates; const ok = c.filter((x) => !x.problems.length && x.result?.ok).length; const gap = c.filter((x) => !x.problems.length && !x.result?.ok).length; const bad = c.filter((x) => x.problems.length).length;
+    const rows = c.map((p) => `<tr><td class="nw"><b>${esc(p.id)}</b></td><td><b>${esc(p.title)}</b><br>${esc(p.statement)}<blockquote>${esc(p.source?.section)}: 「${esc(p.source?.quote)}」</blockquote>${p.problems.length ? `<div style="color:var(--ng);font-weight:700">${p.problems.map(esc).join('<br>')}</div>` : ''}<details data-key="cand-${esc(p.id)}" ${p.result && !p.result.ok ? 'open' : ''}><summary>確認例 ${p.described.length} 個</summary>${casesHtml(p.described, p.result?.cases)}</details></td>
+      <td class="nw">${p.problems.length ? badge('warn', '登録できない') : p.result?.ok ? badge('ok', '✓ 文書どおり動いている') : badge('ng', '✕ 文書とアプリが食い違う')}</td><td>${esc(scopeText(p))}</td></tr>`).join('');
+    return pagehead('文', '文書と約束の登録', '取り出した約束を確かめる', `<button class="btn brand" data-act="accept" ${off()}>この約束を土台として認める</button>`, field('文書どおり動いている', String(ok)) + field('文書とアプリが食い違う', String(gap)) + field('登録できない', String(bad)) + field('読み込みにかかった時間', `${ing.seconds} 秒`))
+      + (gap ? `<div class="scoped warn"><strong>文書に書いてあるのに、今のアプリが守っていない約束があります</strong>認めると「未達」として登録されます。あとで「文書どおりに直して」と頼めます。</div>` : '')
+      + `<section class="card"><table><thead><tr><th>番号</th><th>約束と根拠</th><th>今のアプリ</th><th>変えられる人</th></tr></thead><tbody>${rows}</tbody></table></section>`;
+  }
+  return pagehead('文', '文書と約束の登録', S.project.name, `<button class="btn brand" data-act="ingest" ${off()}>この文書を読み込む</button>`)
+    + (ing?.status === '失敗' ? `<div class="scoped ng"><strong>読み込めませんでした</strong>${esc(ing.error)}</div>` : '')
+    + card('開発担当 (FDE) の文書', `<p>この文書から、アプリが守るべき約束と、それを確かめる例を取り出します。取り出した約束は、今のアプリで実際に確かめます。</p><h3>${esc(S.project.docName)}</h3><pre class="doc">${esc(S.project.docText)}</pre>`);
+}
+
+function pageNewProject() {
+  return pagehead('新', '本番', '業務アプリを登録する') + card('新しいプロジェクト', `<p>開発担当から受け取ったアプリと文書を登録します。アプリは、環境変数 PORT で指定された番号で待ち受ける必要があります。</p>
+    <div class="form"><div><label for="np-name">アプリの名前</label><input id="np-name" type="text"></div><div><label for="np-cmd">起動の命令</label><input id="np-cmd" type="text" placeholder="node server.js"></div>
+    <div class="wide"><label for="np-dir">アプリの場所 (このサーバー上のフォルダ・絶対パス)</label><input id="np-dir" type="text" placeholder="/home/…/app"></div>
+    <div class="wide"><label for="np-docname">文書の名前</label><input id="np-docname" type="text" placeholder="引き継ぎ書"></div>
+    <div class="wide"><label for="np-doc">文書の本文 (API の節を「## … API」という見出しで含めてください)</label><textarea id="np-doc" rows="10"></textarea></div></div>
+    <div class="row"><button class="btn brand big" data-act="new-project">登録する</button></div>`);
+}
+
+function pageQueue() {
+  const list = S.changes.filter((c) => c.key === 'escalated');
+  const rows = list.map((c) => `<tr><td class="nw"><a href="#/changes/${esc(c.id)}">${esc(c.id)}</a></td><td><b>${esc(c.request)}</b><ul style="margin:4px 0 0;padding-left:20px">${c.escalation.map((r) => `<li>${esc(r)}</li>`).join('')}</ul></td><td class="nw">${esc(c.by)}</td><td class="nw">${esc(c.at)}</td><td class="nw"><button class="btn brand" data-act="admin-approve" data-id="${c.id}" ${off()}>認める</button> <button class="btn danger" data-act="admin-reject" data-id="${c.id}" ${off()}>認めない</button></td></tr>`).join('');
+  return pagehead('判', '判断待ち', '現場の範囲を超える変更', '', field('待っている件数', String(list.length))) + `<section class="card">${rows ? `<table><thead><tr><th>番号</th><th>依頼と理由</th><th>依頼した人</th><th>日時</th><th>判断</th></tr></thead><tbody>${rows}</tbody></table>` : '<div class="empty">判断を待っている変更はありません。</div>'}</section>`
+    + `<p class="weak">認めると、計画どおりに AI が改修し、すべての約束を検証します。確定は合格した後に、あらためて人が行います。</p>`;
+}
+
+function pageScope() {
+  if (!S.notebook) return pagehead('範', '変えてよい範囲', '約束ごとの範囲') + `<section class="card"><div class="empty">まだ約束は登録されていません。</div></section>`;
+  const sel = (id, v) => `<select class="in" id="${id}"><option ${v === '現場' ? 'selected' : ''}>現場</option><option ${v !== '現場' ? 'selected' : ''}>要確認</option></select>`;
+  const rows = S.notebook.promises.map((p) => { const po = p.policy || {}; return `<tr><td class="nw"><a href="#/promises/${esc(p.id)}">${esc(p.id)}</a></td><td><b>${esc(p.title)}</b>${po.quote ? `<blockquote>${esc(po.quote)}</blockquote>` : ''}${po.note ? `<div class="weak">${esc(po.note)}</div>` : ''}</td>
+    <td>${sel(`sc-change-${p.id}`, po.change)}</td><td><input type="number" id="sc-min-${p.id}" value="${po.range?.min ?? ''}" aria-label="下限"></td><td><input type="number" id="sc-max-${p.id}" value="${po.range?.max ?? ''}" aria-label="上限"></td><td>${sel(`sc-fix-${p.id}`, po.fix)}</td><td><button class="btn" data-act="scope" data-id="${esc(p.id)}">保存</button></td></tr>`; }).join('');
+  return pagehead('範', '変えてよい範囲', '約束ごとに、現場で確定できる範囲を決める') + `<section class="card"><table><thead><tr><th>番号</th><th>約束と、文書にある根拠</th><th>中身の変更</th><th>数値の下限</th><th>数値の上限</th><th>文書どおりに直す</th><th></th></tr></thead><tbody>${rows}</tbody></table></section>
+    <p class="weak">最初の値は文書から読み取ったものです。「現場」にすると従業員だけで確定でき、「要確認」にすると管理者の判断待ちになります。この判定は AI ではなく、証明した規則で行います。</p>`;
+}
+
+function pageUsers() {
+  const rows = USERS.map((u) => `<tr><td>${esc(u.name)}</td><td>${esc(u.email)}</td><td class="nw">${u.role === 'admin' ? badge('info', '管理者') : badge('', '従業員')}</td><td class="nw"><button class="btn" data-act="user-role" data-email="${esc(u.email)}" data-name="${esc(u.name)}" data-role="${u.role === 'admin' ? 'employee' : 'admin'}">${u.role === 'admin' ? '従業員にする' : '管理者にする'}</button></td></tr>`).join('');
+  return pagehead('人', '利用者', '利用者と役割') + `<div class="cols"><section class="card"><table><thead><tr><th>名前</th><th>メール</th><th>役割</th><th></th></tr></thead><tbody>${rows}</tbody></table></section>
+    ${card('利用者を足す', `<div><label for="nu-email">メール</label><input id="nu-email" type="text"></div><div style="margin-top:8px"><label for="nu-name">名前</label><input id="nu-name" type="text"></div><div style="margin-top:8px"><label for="nu-role">役割</label><select class="in" id="nu-role"><option value="employee">従業員</option><option value="admin">管理者</option></select></div><div class="row"><button class="btn brand" data-act="user-add">足す</button></div><p class="weak" style="margin-top:8px">ログインは Cloudflare Access で行います。ここにない人が入ったときは、従業員として登録されます。</p>`)}</div>`;
+}
+
+function pageAgents() {
+  const rows = CARDS.map((c) => `<tr><td class="nw"><b>${esc(c.name)}</b></td><td class="nw">${c.ai ? badge('info', 'AI') : badge('', 'AI ではない')}</td><td>${esc(c.job)}</td><td>${c.sees.map(esc).join('<br>')}</td><td>${c.hidden.map(esc).join('<br>') || '-'}</td><td>${esc(c.returns)}</td></tr>`).join('');
+  const runs = S.runs.map((r) => `<tr><td class="nw">${esc(r.at)}</td><td class="nw">${esc(r.name)}</td><td class="nw">${esc(r.model)}</td><td class="nw">${r.seconds} 秒</td><td class="nw">${r.ok ? badge('ok', '完了') : badge('ng', '失敗')}</td><td>${esc(r.note)}</td></tr>`).join('');
+  return pagehead('係', 'エージェント', '役割ごとの係と、渡す情報') + `<section class="card"><table><thead><tr><th>係</th><th>種類</th><th>仕事</th><th>渡す情報</th><th>渡さない情報</th><th>返すもの</th></tr></thead><tbody>${rows}</tbody></table></section>
+    <p class="weak">係どうしは直接やりとりしません。それぞれの係には、その仕事に要る情報だけを渡します。合否と、現場で確定できるかの判定は、AI ではない係が受け持ちます。</p>
+    ${card('AI の係の実行の記録', runs ? `<table><thead><tr><th>日時</th><th>係</th><th>モデル</th><th>時間</th><th>結果</th><th>メモ</th></tr></thead><tbody>${runs}</tbody></table>` : '<p class="weak">まだありません。</p>')}`;
+}
+
+const timeline = (events) => events.length ? `<ul class="timeline">${events.map((e) => `<li><div class="meta">${esc(e.at)} / ${esc(e.actor)} / ${esc(e.kind)}</div>${esc(e.body)}</li>`).join('')}</ul>` : '<p class="weak">まだ記録はありません。</p>';
+const pageAudit = () => pagehead('録', '監査の記録', 'だれが、いつ、何を認めたか', '', field('件数', String(S.events.length))) + card('記録', timeline(S.events));
+
+// ================= 組み立て =================
+function navFor() {
+  const escalated = S ? S.changes.filter((c) => c.key === 'escalated').length : 0;
+  const admin = isAdmin() ? NAV_ADMIN.map(([k, n]) => `<a href="#/${k}" ${route().tab === k ? 'aria-current="page"' : ''}>${n}${k === 'queue' && escalated ? `<span class="count">${escalated}</span>` : ''}</a>`).join('') : '';
+  const emp = NAV_EMPLOYEE.map(([k, n]) => `<a href="#/${k}" ${route().tab === k ? 'aria-current="page"' : ''}>${n}</a>`).join('');
+  return emp + (admin ? `<span style="width:1px;background:var(--border);margin:8px 8px"></span>${admin}` : '');
+}
+
+function render() {
+  const keep = {}; document.querySelectorAll('#page input[id], #page textarea[id], #page select[id]').forEach((el) => { keep[el.id] = el.value; });
+  const open = new Set([...document.querySelectorAll('details[open][data-key]')].map((d) => d.dataset.key));
+  const closed = new Set([...document.querySelectorAll('details:not([open])[data-key]')].map((d) => d.dataset.key));
+  const focused = document.activeElement?.id;
+  document.querySelectorAll('#env button').forEach((b) => b.setAttribute('aria-pressed', b.dataset.env === env));
+  $('viewas').hidden = env !== 'demo'; document.querySelectorAll('#viewas button').forEach((b) => b.setAttribute('aria-pressed', b.dataset.as === viewAs));
+  const role = S ? S.me.role : ME.role;
+  $('uname').textContent = ME.name; $('avatar').textContent = (ME.name || '?').slice(0, 1).toUpperCase(); $('urole').textContent = (role === 'admin' ? '管理者' : '従業員') + (env === 'demo' ? ' (デモでの見え方)' : '');
+  const mine = PROJECTS.filter((p) => p.kind === env);
+  $('project').hidden = mine.length < 2; $('project').innerHTML = mine.map((p) => `<option value="${esc(p.id)}" ${p.id === pid ? 'selected' : ''}>${esc(p.name)}</option>`).join('');
+  $('appname').textContent = S ? (mine.length < 2 ? S.project.name : '') : (env === 'live' ? '本番' : 'デモ');
+  $('strip').innerHTML = env === 'demo' ? `<div class="demo-strip"><b>デモ</b>架空の会社「みなと商事」の経費申請システムです。データはすべて架空で、何度でもやり直せます。右上で管理者と従業員の見え方を切り替えられます。</div>` : '';
+  const r = route(); let html = '';
+  if (!S) {
+    $('nav').innerHTML = '';
+    html = ME.role === 'admin' ? pageNewProject() : pagehead('本', '本番', '業務アプリ') + `<section class="card"><div class="empty">本番のアプリはまだ登録されていません。管理者が登録すると、ここに表示されます。</div></section>`;
+  } else {
+    $('nav').innerHTML = navFor();
+    const tabs = { home: pageHome, changes: () => pageChanges(r.id), promises: () => pagePromises(r.id), app: pageApp };
+    const adminTabs = { setup: pageSetup, queue: pageQueue, scope: pageScope, users: pageUsers, agents: pageAgents, audit: pageAudit, new: pageNewProject };
+    const fn = tabs[r.tab] || (isAdmin() && adminTabs[r.tab]);
+    if (!fn) { go(isAdmin() && !S.notebook ? 'setup' : 'home'); return; }
+    html = fn();
+  }
+  $('page').innerHTML = html;
+  for (const [id, v] of Object.entries(keep)) { const el = $(id); if (el && v !== undefined) el.value = v; }
+  document.querySelectorAll('details[data-key]').forEach((d) => { if (open.has(d.dataset.key)) d.open = true; else if (closed.has(d.dataset.key)) d.open = false; });
+  if (focused && $(focused) && focused !== document.activeElement?.id) $(focused).focus();
+}
+
+async function tick(force) {
+  try {
+    if (!ME) { ME = await api('api/me'); CARDS = await api('api/agents'); }
+    PROJECTS = await api('api/projects');
+    const mine = PROJECTS.filter((p) => p.kind === env);
+    if (!mine.some((p) => p.id === pid)) pid = mine[0]?.id || null;
+    S = pid ? await api(`api/p/${pid}/state`) : null;
+    if (ME.role === 'admin' && route().tab === 'users') USERS = await api('api/users');
+    $('busy').className = S?.job ? 'on' : '';
+    $('busy').textContent = S?.job ? `${S.job.step || S.job.label} … ${S.job.seconds} 秒` : '';
+    const key = JSON.stringify([env, viewAs, pid, location.hash, S && { ...S, job: S.job && S.job.step }, USERS, PROJECTS]);
+    if (force || key !== lastKey) { lastKey = key; render(); }
+  } catch (e) { $('busy').className = 'on'; $('busy').textContent = e.message === 'Failed to fetch' ? 'サーバーに繋がりません' : e.message; }
+}
+
+document.addEventListener('click', async (ev) => {
+  const row = ev.target.closest('tr.link'); if (row && !ev.target.closest('a,button')) return go(...row.dataset.go.split('/'));
+  const b = ev.target.closest('button'); if (!b || b.disabled) return;
+  if (b.dataset.env) { env = b.dataset.env; localStorage.pfEnv = env; pid = null; S = null; location.hash = ''; return tick(true); }
+  if (b.dataset.as) { viewAs = b.dataset.as; localStorage.pfViewAs = viewAs; return tick(true); }
+  if (b.dataset.frame) { frameTab = b.dataset.frame; return render(); }
+  const a = b.dataset.act; const id = b.dataset.id; const v = (x) => $(x)?.value?.trim() || '';
+  if (a === 'sample') { $('req').value = b.dataset.text; $('req').focus(); }
+  if (a === 'request') { const text = v('req'); if (!text) return toast('依頼の内容を入れてください'); const r = await act(`api/p/${pid}/changes`, { request: text }); if (r?.id) { $('req') && ($('req').value = ''); go('changes', r.id); } }
+  if (a === 'ingest') act(`api/p/${pid}/ingest`);
+  if (a === 'accept') { await act(`api/p/${pid}/ingest/accept`); go('promises'); }
+  if (a === 'reset') { await act(`api/p/${pid}/reset`); go('setup'); }
+  if (['approve', 'admin-approve', 'admin-reject', 'repair', 'fault', 'confirm', 'discard'].includes(a)) act(`api/p/${pid}/changes/${id}/${a}`);
+  if (a === 'scope') act(`api/p/${pid}/promises/${id}/policy`, { change: v(`sc-change-${id}`), fix: v(`sc-fix-${id}`), min: v(`sc-min-${id}`) === '' ? null : Number(v(`sc-min-${id}`)), max: v(`sc-max-${id}`) === '' ? null : Number(v(`sc-max-${id}`)) });
+  if (a === 'user-add') { await act('api/users', { email: v('nu-email'), name: v('nu-name'), role: v('nu-role') }); $('nu-email').value = ''; $('nu-name').value = ''; }
+  if (a === 'user-role') act('api/users', { email: b.dataset.email, name: b.dataset.name, role: b.dataset.role });
+  if (a === 'new-project') { const r = await act('api/projects', { name: v('np-name'), sourceDir: v('np-dir'), startCmd: v('np-cmd') || 'node server.js', docName: v('np-docname'), docText: v('np-doc') }); if (r?.id) { pid = r.id; go('setup'); } }
+});
+$('project').addEventListener('change', (e) => { pid = e.target.value; tick(true); });
+window.addEventListener('hashchange', () => tick(true));
+tick(true); setInterval(tick, 1500);
+</script>
+</body>
+</html>

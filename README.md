@@ -4,6 +4,21 @@
 
 企画と要件は [docs/promise-factory.md](docs/promise-factory.md) にあります。
 
+## 現在の構成 (2026-12-05 午後、Rust 版)
+
+| 層 | 中身 |
+|---|---|
+| 本体 | Rust (axum)。`server/`。127.0.0.1:4200 |
+| 記録 | PostgreSQL 16 (docker `promise-factory-pg`、127.0.0.1:5434)。ファイルにも書き出す (`data/projects/<id>/notebook/`) |
+| 証明 | Lean 4。`proofs/` (進み方と関所の安全性。Rust とは遷移表の全件一致で突き合わせ) |
+| 係 | 役割ごとに型を分け、渡す情報を絞る (`server/src/agents.rs`)。AI: 読み込み係・計画係・改修係・説明係。AI ではない: 照合係・関所・実行係・記録係 |
+| 画面 | `server/ui/index.html`。本番 / デモの切替、管理者 / 従業員の出し分け |
+| 公開 | Cloudflare Tunnel + Access。本体も Access の署名 (JWT) を検証する (`server/src/access.rs`) |
+
+起動は `systemctl --user restart promise-factory` (公開用)。手元だけで試すときは `server/.env` の
+`PF_ACCESS_*` を外して `PF_DEV_USER` を足し、`./scripts/restart-rust.sh`。
+`factory/` 以下の Node 版は最初の試作で、下の説明はその版のもの。
+
 ## 動かす
 
 Node.js 22 と、手元で動く `claude` コマンド (Claude Code) が要ります。
