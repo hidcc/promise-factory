@@ -720,7 +720,8 @@ function render() {
 
 async function tick(force) {
   try {
-    if (!ME) { ME = await api('api/me'); CARDS = await api('api/agents'); }
+    if (!ME) ME = await api('api/me');
+    if (!CARDS.some((c) => c.role === 'architect')) CARDS = await api('api/agents'); // 本体が新しくなったら、係の一覧を取り直す
     PROJECTS = await api('api/projects');
     const mine = PROJECTS.filter((p) => p.kind === env);
     if (!mine.some((p) => p.id === pid)) pid = (mine.find((p) => p.id === 'crm') || mine[0])?.id || null;
