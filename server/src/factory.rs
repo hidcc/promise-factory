@@ -1,6 +1,6 @@
 //! 流れを進める側。係に必要な情報だけを詰めて渡し、返ってきたものを関所に通して次へ進める。
 
-use crate::agents::{self, Agent, Builder, BuilderBrief, Explainer, ExplainerBrief, Llm, Planner, PlannerBrief, Reader, ReaderBrief, Strategist, StrategistBrief};
+use crate::agents::{self, Agent, ApiDev, Architect, ArchitectBrief, Builder, BuilderBrief, DataDev, Reviewer, ReviewerBrief, SpecBrief, UiDev, Explainer, ExplainerBrief, Llm, Planner, PlannerBrief, Reader, ReaderBrief, Strategist, StrategistBrief};
 use crate::live;
 use crate::lifecycle::{self, Event, Life, Role, Status};
 use crate::runner::{self, Case, PromiseResult};
@@ -632,27 +632,106 @@ impl App {
         Ok(())
     }
 
+    async fn diff_of(&self, pid: &str, ws: &Path) -> String {
+        let out = tokio::process::Command::new("diff").arg("-ruN").arg("-x").arg(".start.log").arg(self.app_dir(pid)).arg(ws).output().await;
+        out.map(|o| String::from_utf8_lossy(&o.stdout).replace(&*self.app_dir(pid).to_string_lossy(), "確定版").replace(&*ws.to_string_lossy(), "作業中")).unwrap_or_default()
+    }
+
+    /// 安全係 (AI ではない): 差分で足された行に、危ない型が無いかを調べる
+    fn safety_scan(diff: &str) -> Vec<String> {
+        const BAD: &[(&str, &str)] = &[("child_process", "コマンドの実行"), ("execSync", "コマンドの実行"), ("spawn(", "コマンドの実行"), ("eval(", "文字列をコードとして実行"), ("new Function", "文字列をコードとして実行"), ("rmSync", "ファイルの削除"), ("unlinkSync", "ファイルの削除"), ("fs.rm", "ファイルの削除"), ("process.env", "環境変数 (鍵) の読み取り"), ("https://", "外部への通信"), ("http://", "外部への通信"), ("DROP TABLE", "表の削除"), ("drop table", "表の削除")];
+        let mut hits = Vec::new();
+        let mut file = String::new();
+        for line in diff.lines() {
+            if let Some(f) = line.strip_prefix("+++ ") {
+                file = f.split('\t').next().unwrap_or("").trim_start_matches("作業中/").to_string();
+            } else if line.starts_with('+') && !file.starts_with("dist/vendor") {
+                for (pat, why) in BAD {
+                    if line.contains(pat) && !line.contains("http://127.0.0.1") && !line.contains("http://localhost") && !line.contains("http://www.w3.org") {
+                        hits.push(format!("{file}: {why} ({pat})"));
+                    }
+                }
+            }
+        }
+        hits.sort();
+        hits.dedup();
+        hits
+    }
+
+    /// 改修の一式: 設計係 → データ係・API 係・画面係 (同時) → レビュー係 → 安全係 → (指摘があれば) 改修係。
+    /// 直し (failures あり) のときは改修係だけが動く
     async fn run_builder(&self, pid: &str, ch: &mut Ch, failures: Option<String>) -> Result<()> {
         let promises = store::promises_list(&self.db, pid).await?;
         let empty = vec![];
         let targets = ch.data["plan"]["targets"].as_array().unwrap_or(&empty).clone();
         let ids: Vec<&str> = targets.iter().map(|t| s(t, "id")).collect();
         let guard = Self::hash_dir(&self.app_dir(pid)) + &Self::hash_dir(&self.dir(pid).join("notebook"));
-        self.job_step(pid, if failures.is_some() { "改修係が不具合を直しています" } else { "改修係がコードを直しています" });
-        // 改修係に渡すのは、作業フォルダ・認められた計画・守り続ける約束の文だけ
-        let brief = BuilderBrief {
-            request: ch.request.clone(),
-            targets: targets.iter().map(|t| json!({ "id": t["id"], "action": t["action"], "statement": t["statement"], "cases": t["cases"] })).collect(),
-            keep: promises.iter().filter(|p| !ids.contains(&s(p, "id"))).map(|p| format!("{} {}", s(p, "id"), s(p, "statement"))).collect(),
-            failures: failures.clone(),
-            workdir: self.ws_dir(pid, &ch.id),
-        };
-        let text = self.ask(pid, &Builder, &brief).await?;
+        let ws = self.ws_dir(pid, &ch.id);
+        let full: Vec<Value> = targets.iter().map(|t| json!({ "id": t["id"], "action": t["action"], "statement": t["statement"], "cases": t["cases"] })).collect();
+        let keep: Vec<String> = promises.iter().filter(|p| !ids.contains(&s(p, "id"))).map(|p| format!("{} {}", s(p, "id"), s(p, "statement"))).collect();
+        let mut notes = ch.data["builderNotes"].as_array().cloned().unwrap_or_default();
+        let mut fix = failures.clone();
+        let mut teamed = false;
+
+        if failures.is_none() {
+            self.job_step(pid, "設計係がコードを読み、仕事を担当に分けています");
+            match self.ask(pid, &Architect, &ArchitectBrief { request: ch.request.clone(), targets: full.clone(), keep: keep.clone(), workdir: ws.clone() }).await {
+                Ok(design) => {
+                    teamed = true;
+                    ch.data["design"] = json!(design);
+                    let owners: Vec<&str> = design.tasks.iter().map(|t| t.owner.as_str()).collect();
+                                        let names: Vec<&str> = [("data", "データ係"), ("api", "API 係"), ("ui", "画面係")].iter().filter(|(o, _)| owners.contains(o)).map(|(_, n)| *n).collect();
+                    self.job_step(pid, &format!("{}が、{}", names.join("・"), if names.len() > 1 { "それぞれの担当を同時に直しています" } else { "担当のファイルを直しています" }));
+                    let brief = |owner: &str| -> Option<SpecBrief> {
+                        let mine: Vec<&agents::Task> = design.tasks.iter().filter(|t| t.owner == owner).collect();
+                        if mine.is_empty() {
+                            return None;
+                        }
+                        Some(SpecBrief { request: ch.request.clone(), contract: design.contract.clone(), instruction: mine.iter().map(|t| t.instruction.clone()).collect::<Vec<_>>().join("\n"), files: mine.iter().flat_map(|t| t.files.clone()).collect(), targets: full.clone(), keep: keep.clone(), workdir: ws.clone() })
+                    };
+                    let (bd, ba, bu) = (brief("data"), brief("api"), brief("ui"));
+                    let (rd, ra, ru) = tokio::join!(
+                        async { match &bd { Some(b) => Some(self.ask(pid, &DataDev, b).await), None => None } },
+                        async { match &ba { Some(b) => Some(self.ask(pid, &ApiDev, b).await), None => None } },
+                        async { match &bu { Some(b) => Some(self.ask(pid, &UiDev, b).await), None => None } },
+                    );
+                    let mut problems = Vec::new();
+                    for (name, r) in [("データ係", rd), ("API 係", ra), ("画面係", ru)] {
+                        match r {
+                            Some(Ok(text)) => notes.push(json!({ "at": now(), "text": format!("{name}: {text}"), "repair": false })),
+                            Some(Err(e)) => problems.push(format!("{name}の作業が終わりませんでした ({e})。この担当の分も仕上げてください")),
+                            None => {}
+                        }
+                    }
+                    self.job_step(pid, "レビュー係が、係の書いた差分を読んでいます");
+                    let diff = self.diff_of(pid, &ws).await;
+                    let brief = ReviewerBrief { request: ch.request.clone(), contract: design.contract.clone(), targets: full.iter().map(|t| format!("- {} {}", s(t, "id"), s(t, "statement"))).collect(), keep: keep.iter().map(|k| format!("- {k}")).collect(), diff: diff.chars().take(60000).collect() };
+                    if let Ok(review) = self.ask(pid, &Reviewer, &brief).await {
+                        ch.data["review"] = json!(review);
+                        problems.extend(review.issues);
+                    }
+                    if !problems.is_empty() {
+                        fix = Some(format!("レビュー係の指摘:\n{}", problems.iter().map(|p| format!("- {p}")).collect::<Vec<_>>().join("\n")));
+                    }
+                }
+                Err(e) => live::note(pid, "orchestrator", "step", &format!("仕事を分けられなかったので、改修係がまとめて直します ({e})")),
+            }
+        }
+
+        if !teamed || fix.is_some() {
+            self.job_step(pid, if !teamed && failures.is_none() { "改修係がコードを直しています" } else if failures.is_some() { "改修係が、検証で通らなかった所を直しています" } else { "改修係が、レビュー係の指摘を直しています" });
+            // 改修係に渡すのは、作業フォルダ・認められた計画・守り続ける約束の文だけ
+            let brief = BuilderBrief { request: ch.request.clone(), targets: full, keep, failures: fix.clone(), workdir: ws.clone() };
+            let text = self.ask(pid, &Builder, &brief).await?;
+            notes.push(json!({ "at": now(), "text": text, "repair": fix.is_some() }));
+        }
         if guard != Self::hash_dir(&self.app_dir(pid)) + &Self::hash_dir(&self.dir(pid).join("notebook")) {
             bail!("作業フォルダの外が書き換えられたため、止めました");
         }
-        let mut notes = ch.data["builderNotes"].as_array().cloned().unwrap_or_default();
-        notes.push(json!({ "at": now(), "text": text, "repair": failures.is_some() }));
+        live::note(pid, "safety", "start", "差分に、外部への通信・コマンドの実行・削除が足されていないかを調べています");
+        let hits = Self::safety_scan(&self.diff_of(pid, &ws).await);
+        live::note(pid, "safety", if hits.is_empty() { "done" } else { "fail" }, &if hits.is_empty() { "危ない型は見つかりませんでした。検証に進めます".to_string() } else { format!("止めます: {}", hits.join(" / ")) });
+        ch.data["safety"] = json!(hits);
         ch.data["builderNotes"] = json!(notes);
         Ok(())
     }
@@ -676,8 +755,7 @@ impl App {
         let all_ok = !results.is_empty() && results.iter().all(|r| r.ok);
         ch.data["results"] = json!(list.iter().zip(results.iter()).map(|(l, r)| { let mut v = json!(r); v["title"] = json!(l.1); v["role"] = json!(l.2); v }).collect::<Vec<_>>());
         ch.data["verifiedAt"] = json!(now());
-        let out = tokio::process::Command::new("diff").arg("-ruN").arg("-x").arg(".start.log").arg(self.app_dir(pid)).arg(&ws).output().await;
-        ch.data["diff"] = json!(out.map(|o| String::from_utf8_lossy(&o.stdout).replace(&*self.app_dir(pid).to_string_lossy(), "確定版").replace(&*ws.to_string_lossy(), "作業中")).unwrap_or_default());
+        ch.data["diff"] = json!(self.diff_of(pid, &ws).await);
         ch.data["explanation"] = Value::Null;
         if !all_ok {
             let failures: Vec<Value> = list.iter().zip(results.iter()).filter(|(_, r)| !r.ok).map(|(l, r)| json!({ "約束": promises.iter().find(|x| s(x, "id") == l.0).map(|x| x["statement"].clone()).unwrap_or(json!(l.1)), "通らなかった確認例": r.cases.iter().filter(|c| !c.ok).map(|c| json!({ "確認例": c.label, "実際": c.steps.iter().flat_map(|s| s.problems.clone()).collect::<Vec<_>>() })).collect::<Vec<_>>() })).collect();
@@ -710,7 +788,12 @@ impl App {
             let failures = if repair { Some(Self::failure_text(&ch)) } else { None };
             self.run_builder(pid, &mut ch, failures).await?;
         }
-        let pass = self.run_verify(pid, &mut ch).await?;
+        let mut pass = self.run_verify(pid, &mut ch).await?;
+        let hits: Vec<String> = ch.data["safety"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default();
+        if !hits.is_empty() {
+            pass = false;
+            ch.data["explanation"] = json!(format!("安全係が止めました。差分に、次の型が足されています: {}。確認例に合格していても、このままでは確定できません。", hits.join(" / ")));
+        }
         ch.life = lifecycle::step(ch.life, Event::Verified(pass)).ok_or(anyhow!("検証の結果を受け取れる状態ではありません"))?;
         store::change_put(&self.db, &ch).await?;
         Ok(())

@@ -55,10 +55,3 @@ pub fn working(pid: &str) -> Vec<String> {
     }
     last.into_iter().filter(|(_, k)| !matches!(*k, "done" | "fail")).map(|(r, _)| r.to_string()).collect()
 }
-
-/// サーバーを起動し直したあとなど、処理が動いていないのに「動いている」と残った係を終わらせる
-pub fn settle(pid: &str) {
-    for role in working(pid) {
-        note(pid, &role, "done", "終わりました");
-    }
-}

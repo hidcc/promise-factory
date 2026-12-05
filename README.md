@@ -11,7 +11,7 @@
 | 本体 | Rust (axum)。`server/`。127.0.0.1:4200 |
 | 記録 | PostgreSQL 16 (docker `promise-factory-pg`、127.0.0.1:5434)。ファイルにも書き出す (`data/projects/<id>/notebook/`) |
 | 証明 | Lean 4。`proofs/` (進み方と関所の安全性。Rust とは遷移表の全件一致で突き合わせ) |
-| 係 | 役割ごとに型を分け、渡す情報を絞る (`server/src/agents.rs`)。AI: 読み込み係・計画係・改修係・説明係。AI ではない: 照合係・関所・実行係・記録係 |
+| 係 | 役割ごとに係を分け、進行役が順に仕事を渡す。1 つの係 = 1 つのファイル (`server/src/agents/`、構成は [server/src/agents/README.md](server/src/agents/README.md))。AI: 読み込み係・提案係・計画係・設計係・データ係・API 係・画面係・レビュー係・改修係・説明係。AI ではない: 進行役・照合係・関所・安全係・実行係・記録係・計測係・見張り係 |
 | 画面 | `server/ui/index.html`。本番 / デモの切替、管理者 / 従業員の出し分け |
 | 公開 | Cloudflare Tunnel + Access。本体も Access の署名 (JWT) を検証する (`server/src/access.rs`) |
 

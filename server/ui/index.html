@@ -194,17 +194,30 @@
   .exp.ng { background: var(--ng-bg); } .exp.ng .delta { color: var(--faint); text-decoration: line-through; }
   .exp.run { border-color: var(--brand); box-shadow: inset 4px 0 0 var(--brand); }
   .roi { display: flex; gap: 20px; align-items: baseline; flex-wrap: wrap; font-variant-numeric: tabular-nums; } .roi b { font-size: 26px; } .roi .x { font-size: 34px; font-weight: 700; color: var(--ok); }
-  .lane { margin-bottom: 14px; } .lane > h3 { margin: 0 0 6px; font-size: 13px; color: var(--faint); letter-spacing: .04em; }
-  .lane > div { display: flex; gap: 0; align-items: stretch; flex-wrap: wrap; row-gap: 8px; }
-  .st { flex: 1 1 150px; min-width: 150px; max-width: 260px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); padding: 10px 12px; position: relative; }
-  .st + .st { margin-left: 22px; } .st + .st::before { content: '→'; position: absolute; left: -19px; top: 50%; transform: translateY(-50%); color: var(--faint); font-weight: 700; }
-  .st .top { display: flex; align-items: center; gap: 6px; } .st .top b { font-size: 15px; } .st .top .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--line); margin-left: auto; }
-  .st .kind { font-size: 11px; color: var(--faint); } .st .now { font-size: 12px; color: var(--weak); margin-top: 6px; min-height: 34px; line-height: 1.4; overflow-wrap: anywhere; }
-  .st .meta { font-size: 11px; color: var(--faint); margin-top: 4px; font-variant-numeric: tabular-nums; }
-  .st.done .dot { background: var(--ok); } .st.fail .dot { background: var(--ng-strong); }
-  .st.on { border-color: var(--brand); box-shadow: 0 0 0 3px rgba(1, 118, 211, .18); background: var(--brand-bg); } .st.on .now { color: var(--text); font-weight: 700; }
-  .st.on .dot { background: var(--brand); animation: pfpulse 1s ease-in-out infinite; }
-  @keyframes pfpulse { 0%, 100% { transform: scale(1); opacity: 1; } 50% { transform: scale(1.7); opacity: .45; } }
+  svg.floor { width: 100%; height: auto; display: block; font-family: inherit; }
+  .floor .fl { font-size: 10px; fill: var(--faint); letter-spacing: .08em; font-weight: 700; }
+  .floor .par { fill: var(--brand-bg); stroke: var(--brand); stroke-dasharray: 3 4; stroke-width: 1; opacity: .55; }
+  .floor .fe { fill: none; stroke: #c9c9c9; stroke-width: 1.6; } .floor .fe.soft { stroke-dasharray: 4 4; } .floor .fe.seen { stroke: #8fc5f4; }
+  .floor .fe.on { stroke: #0176d3; stroke-width: 2.4; stroke-dasharray: 6 6; animation: fdash .6s linear infinite; }
+  @keyframes fdash { to { stroke-dashoffset: -12; } }
+  .floor .fp { fill: #0176d3; offset-rotate: 0deg; animation: fmove 1.5s linear infinite; }
+  @keyframes fmove { from { offset-distance: 0%; opacity: 1; } to { offset-distance: 100%; opacity: .2; } }
+  .floor .fn .box { fill: var(--surface); stroke: var(--border); stroke-width: 1.2; }
+  .floor .fn .nm { font-size: 14px; font-weight: 700; fill: var(--text); } .floor .fn .kd { font-size: 10px; fill: var(--faint); font-weight: 700; letter-spacing: .06em; } .floor .fn .kd.ai { fill: #0176d3; }
+  .floor .fn .stt { font-size: 10px; fill: var(--faint); font-variant-numeric: tabular-nums; }
+  .floor .fn.done .box { stroke: #2e844a; } .floor .fn.done .stt { fill: #2e844a; } .floor .fn.fail .box { stroke: #ba0517; stroke-width: 2; } .floor .fn.fail .stt { fill: #ba0517; }
+  .floor .fn.on .box { stroke: #0176d3; stroke-width: 2.4; fill: #eef6ff; } .floor .fn.on .stt { fill: #0176d3; font-weight: 700; }
+  .floor .fn .halo { fill: none; stroke: #0176d3; stroke-width: 2; animation: fhalo 1.4s ease-out infinite; transform-box: fill-box; transform-origin: center; }
+  @keyframes fhalo { from { opacity: .7; transform: scale(.96); } to { opacity: 0; transform: scale(1.12); } }
+  .floor .fn .dot { fill: #0176d3; animation: pfpulse 1s ease-in-out infinite; transform-box: fill-box; transform-origin: center; }
+  @keyframes pfpulse { 0%, 100% { transform: scale(1); opacity: 1; } 50% { transform: scale(1.6); opacity: .45; } }
+  .floor .orch { fill: var(--surface); stroke: var(--border); stroke-width: 1.2; } .floor .orch.on { fill: #032d60; stroke: #032d60; }
+  .floor .ol { font-size: 10px; fill: var(--faint); letter-spacing: .08em; font-weight: 700; } .floor .ot { font-size: 14px; font-weight: 700; fill: var(--text); } .floor .os { font-size: 20px; font-weight: 700; fill: #fff; font-variant-numeric: tabular-nums; }
+  .floor .orch.on ~ .ol, .floor .orch.on ~ .ot { fill: #fff; }
+  .desks { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 10px; }
+  .desk { border: 1px solid var(--brand); border-radius: 6px; padding: 10px 12px; background: var(--brand-bg); } .desk .top { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; }
+  .desk .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--brand); margin-left: auto; animation: pfpulse 1s ease-in-out infinite; }
+  .desk ul { list-style: none; margin: 0; padding: 0; font-size: 12px; } .desk li { padding: 2px 0; color: var(--weak); overflow-wrap: anywhere; } .desk li:last-child { color: var(--text); font-weight: 700; } .desk li.tool { font-family: ui-monospace, monospace; }
   .feed { list-style: none; margin: 0; padding: 0; font-size: 13px; max-height: 640px; overflow: auto; }
   .feed li { display: grid; grid-template-columns: 62px 78px 1fr; gap: 8px; padding: 5px 0; border-bottom: 1px solid var(--line); align-items: baseline; }
   .feed time { color: var(--faint); font-variant-numeric: tabular-nums; font-size: 12px; } .feed .who2 { font-weight: 700; font-size: 12px; }
@@ -596,33 +609,51 @@ function pageLoop() {
       <div>${card(L('2. 下げる: 同じ成果を、より安く', '2. Optimize: same outcome, lower cost'), exps + `<p class="weak">${L('安くなっても、成果が落ちる案は採用しません。判定は AI ではなく、約束の検証と実測の数字です。', 'Cheaper is not enough: anything that hurts outcomes is rejected. The judge is verification and measured data, not an AI.')}</p>`)}</div></div>`;
 }
 
-// ---- ファクトリー: 係が今していることを、起きた順に見る ----
-const FLOOR = [
-  [['約束を作る', 'Build the promises'], ['reader', 'checker']],
-  [['拡張する', 'Extend'], ['strategist', 'planner', 'gatekeeper', 'builder', 'verifier', 'explainer', 'librarian']],
-  [['回し続ける', 'Keep it running'], ['measurer', 'watcher']],
-];
-const ROLE_EN = { reader: 'Reader', checker: 'Checker', strategist: 'Strategist', planner: 'Planner', gatekeeper: 'Gate', builder: 'Builder', verifier: 'Verifier', explainer: 'Explainer', librarian: 'Librarian', measurer: 'Meter', watcher: 'Watcher', orchestrator: 'Orchestrator' };
-const ROLE_JA = { watcher: '見張り係', orchestrator: '進行役' };
+// ---- ファクトリー: 係が今していることを、図と流れで見る ----
+const ROLE_EN = { reader: 'Reader', checker: 'Checker', strategist: 'Strategist', planner: 'Planner', gatekeeper: 'Gate', architect: 'Architect', data: 'Data dev', api: 'API dev', ui: 'UI dev', reviewer: 'Reviewer', safety: 'Safety gate', builder: 'Fixer', verifier: 'Verifier', explainer: 'Explainer', librarian: 'Librarian', measurer: 'Meter', watcher: 'Watcher', orchestrator: 'Orchestrator' };
+const ROLE_JA = { orchestrator: '進行役', architect: '設計係', data: 'データ係', api: 'API 係', ui: '画面係', reviewer: 'レビュー係', safety: '安全係', watcher: '見張り係' };
 const roleName = (r) => (lang === 'en' ? ROLE_EN[r] : (CARDS.find((c) => c.role === r)?.name || ROLE_JA[r])) || r;
 const clock = (t) => new Date(t).toLocaleTimeString('ja-JP', { hour12: false });
+const FW = 116, FH = 58, fx = (c) => 14 + c * 132;
+const FNODES = { reader: [fx(0), 16], checker: [fx(1), 16], measurer: [fx(7), 16], watcher: [fx(8), 16],
+  strategist: [fx(0), 216], planner: [fx(1), 216], gatekeeper: [fx(2), 216], architect: [fx(3), 216],
+  data: [fx(4), 126], api: [fx(4), 216], ui: [fx(4), 306],
+  reviewer: [fx(5), 216], safety: [fx(6), 216], verifier: [fx(7), 216], librarian: [fx(8), 216], builder: [fx(5.5), 352], explainer: [fx(7.65), 352] };
+const FEDGES = [['reader', 'checker'], ['strategist', 'planner'], ['planner', 'gatekeeper'], ['gatekeeper', 'architect'], ['architect', 'data'], ['architect', 'api'], ['architect', 'ui'],
+  ['data', 'reviewer'], ['api', 'reviewer'], ['ui', 'reviewer'], ['reviewer', 'safety'], ['safety', 'verifier'], ['verifier', 'librarian'],
+  ['reviewer', 'builder', 1], ['verifier', 'builder', 1], ['builder', 'safety', 1], ['verifier', 'explainer', 1], ['librarian', 'measurer', 1], ['measurer', 'watcher']];
+function fpath(a, b) {
+  const [ax, ay] = FNODES[a], [bx, by] = FNODES[b];
+  if (Math.abs(ax - bx) < 80) { const x1 = ax + FW / 2, down = by > ay; return `M${x1},${down ? ay + FH : ay} L${bx + FW / 2},${down ? by : by + FH}`; }
+  if (bx < ax) { const x1 = ax + FW / 2, y1 = ay + FH, x2 = bx + FW, y2 = by + FH / 2; return `M${x1},${y1} C${x1},${y2} ${x1},${y2} ${x2},${y2}`; }
+  if (a === 'builder') { const x1 = ax + FW, y1 = ay + FH / 2, x2 = bx + FW / 2, y2 = by + FH; return `M${x1},${y1} C${x2},${y1} ${x2},${y1} ${x2},${y2}`; }
+  const x1 = ax + FW, y1 = ay + FH / 2, x2 = bx, y2 = by + FH / 2, m = (x1 + x2) / 2; return `M${x1},${y1} C${m},${y1} ${m},${y2} ${x2},${y2}`;
+}
 function pageFloor() {
   const live = S.live || []; const working = new Set(S.working || []); const job = S.job;
-  const station = (r) => { const card = CARDS.find((c) => c.role === r); const acts = live.filter((a) => a.role === r); const last = acts.at(-1); const on = working.has(r);
-    const runs = S.runs.filter((x) => x.role === r); const avg = runs.length ? Math.round(runs.reduce((n, x) => n + x.seconds, 0) / runs.length) : 0; const ai = card ? card.ai : false;
-    return `<div class="st ${on ? 'on' : last ? (last.kind === 'fail' ? 'fail' : 'done') : ''}"><div class="top"><b>${esc(roleName(r))}</b>${ai ? badge('info', 'AI') : ''}<span class="dot"></span></div>
-      <div class="kind">${ai ? L('AI の係', 'AI agent') : L('決まりで動く係 (AI ではない)', 'Rule-based (not an AI)')}</div>
-      <div class="now">${last ? esc(last.text) : L('待機中', 'Idle')}</div>
-      <div class="meta">${last ? clock(last.t) : ''}${runs.length ? ` · ${L(`実行 ${runs.length} 回 · 平均 ${avg} 秒`, `${runs.length} runs · avg ${avg}s`)}` : ''}</div></div>`; };
-  const lanes = FLOOR.map(([name, roles]) => `<div class="lane"><h3>${L(name[0], name[1])}</h3><div>${roles.map(station).join('')}</div></div>`).join('');
-  const feed = live.length ? `<ul class="feed">${live.slice().reverse().map((a) => `<li class="${a.kind}"><time>${clock(a.t)}</time><span class="who2">${esc(roleName(a.role))}</span><span class="txt">${a.kind === 'done' ? '✓ ' : a.kind === 'fail' ? '✕ ' : a.kind === 'tool' ? '› ' : ''}${esc(a.text)}</span></li>`).join('')}</ul>`
+  const lastOf = {}; for (const a of live) lastOf[a.role] = a;
+  const phase = (ms) => `animation-delay:-${Date.now() % ms}ms`;
+  const edges = FEDGES.map(([a, b, soft]) => { const on = working.has(b) && (lastOf[a] || !soft) && (!soft || lastOf[a]?.kind === 'fail' || a === 'reviewer' || a === 'builder'); const d = fpath(a, b); const seen = lastOf[a] && lastOf[b];
+    return `<path d="${d}" class="fe ${on ? 'on' : seen ? 'seen' : ''} ${soft ? 'soft' : ''}" marker-end="url(#fa${on ? 'On' : ''})"/>` + (on ? [0, 1, 2].map((i) => `<circle r="4" class="fp" style="offset-path:path('${d}');animation-delay:-${(Date.now() + i * 500) % 1500}ms"/>`).join('') : ''); }).join('');
+  const nodes = Object.entries(FNODES).map(([r, [x, y]]) => { const card = CARDS.find((c) => c.role === r); const last = lastOf[r]; const on = working.has(r); const cls = on ? 'on' : last ? (last.kind === 'fail' ? 'fail' : 'done') : '';
+    return `<g class="fn ${cls}" transform="translate(${x},${y})">${on ? `<rect class="halo" x="-5" y="-5" width="${FW + 10}" height="${FH + 10}" rx="12" style="${phase(1400)}"/>` : ''}<rect class="box" width="${FW}" height="${FH}" rx="8"/>
+      <text x="12" y="25" class="nm">${esc(roleName(r))}</text><text x="12" y="44" class="kd ${card?.ai ? 'ai' : ''}">${card?.ai ? 'AI' : L('決まり', 'RULE')}</text>
+      <text x="${FW - 12}" y="44" class="stt" text-anchor="end">${on ? L('作業中', 'working') : last ? (last.kind === 'fail' ? '✕' : '✓ ' + clock(last.t).slice(0, 5)) : ''}</text>${on ? `<circle class="dot" cx="${FW - 14}" cy="18" r="5" style="${phase(1000)}"/>` : ''}</g>`; }).join('');
+  const labels = [[fx(0), 8, L('約束を作る', 'BUILD THE PROMISES')], [fx(7), 8, L('回し続ける', 'KEEP IT RUNNING')], [fx(0), 118, L('拡張する — 提案から確定まで', 'EXTEND — from proposal to release')], [fx(4), 118, L('同時に動く担当', 'PARALLEL SPECIALISTS')]].map(([x, y, t]) => `<text x="${x}" y="${y}" class="fl">${esc(t)}</text>`).join('');
+  const orch = `<g transform="translate(${fx(2) + 20},14)"><rect class="orch ${job ? 'on' : ''}" width="${132 * 5 - 56}" height="62" rx="31"/><text x="30" y="26" class="ol">${L('進行役 (オーケストレーター)', 'ORCHESTRATOR')}</text><text x="30" y="47" class="ot">${esc(job ? (job.step || job.label).slice(0, 40) : L('待機中 — 頼まれたら、係に順に仕事を渡します', 'Idle — hands work down the line on request'))}</text>${job ? `<text x="${132 * 5 - 86}" y="38" class="os" text-anchor="end">${job.seconds}${L(' 秒', 's')}</text>` : ''}</g>`;
+  const graph = `<svg class="floor" viewBox="0 0 1200 424" role="img" aria-label="${L('係の図', 'Agent graph')}"><defs><marker id="fa" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#c9c9c9"/></marker><marker id="faOn" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#0176d3"/></marker></defs>
+    <rect x="${fx(4) - 10}" y="104" width="${FW + 20}" height="272" rx="12" class="par"/>${labels}${edges}${orch}${nodes}</svg>`;
+  const desks = [...working].map((r) => { const acts = live.filter((a) => a.role === r).slice(-4); const card = CARDS.find((c) => c.role === r);
+    return `<div class="desk"><div class="top"><b>${esc(roleName(r))}</b>${card?.ai ? badge('info', 'AI') : ''}<span class="dot" style="${phase(1000)}"></span></div><ul>${acts.map((a) => `<li class="${a.kind}">${esc(a.text)}</li>`).join('')}</ul></div>`; }).join('');
+  const shown = live.filter((a) => a.kind !== 'think' || lastOf[a.role] === a);
+  const feed = shown.length ? `<ul class="feed">${shown.slice().reverse().map((a) => `<li class="${a.kind}"><time>${clock(a.t)}</time><span class="who2">${esc(roleName(a.role))}</span><span class="txt">${a.kind === 'done' ? '✓ ' : a.kind === 'fail' ? '✕ ' : a.kind === 'tool' ? '› ' : ''}${esc(a.text)}</span></li>`).join('')}</ul>`
     : `<div class="empty">${L('まだ動きはありません。文書を読み込むか、変更を頼むと、係の動きがここに流れます。', 'Nothing yet. Read a document or request a change, and each agent’s work streams here.')}</div>`;
-  const head = job ? field(L('進行役', 'Orchestrator'), `<b>${esc(job.step || job.label)}</b>`) + field(L('経過', 'Elapsed'), `${job.seconds} ${L('秒', 's')}`) + field(L('今動いている係', 'Working now'), [...working].map(roleName).map(esc).join('、') || '—')
-    : field(L('進行役', 'Orchestrator'), L('待機中 (頼まれたら動きます)', 'Idle (starts on request)')) + field(L('AI の係', 'AI agents'), String(CARDS.filter((c) => c.ai).length)) + field(L('AI ではない係', 'Rule-based agents'), String(CARDS.filter((c) => !c.ai).length + 1));
+  const ai = CARDS.filter((c) => c.ai).length;
   return pagehead('工', L('ファクトリー', 'Factory floor'), L('係が今していること', 'What every agent is doing, live'),
-      `<button class="btn" data-act="drift-check" ${job || !S.notebook ? 'disabled' : ''}>${L('見張り係を動かす', 'Run the Watcher')}</button><a class="btn brand" href="#/growth" style="display:inline-flex;align-items:center;text-decoration:none">${L('仕事を頼む →', 'Give it work →')}</a>`, head)
-    + `<div class="cols"><div>${card(L('係の持ち場', 'Stations'), lanes + `<p class="weak">${L('係どうしは直接やりとりしません。進行役が順に仕事を渡し、合否と範囲の判定は AI ではない係が受け持ちます。', 'Agents never talk to each other. The orchestrator hands work down the line; pass/fail and scope decisions belong to rule-based agents, not AIs.')}</p>`)}</div>
-      <div>${card(L('今の動き (新しい順)', 'Live activity (newest first)'), feed)}</div></div>`;
+      `<button class="btn" data-act="drift-check" ${job || !S.notebook ? 'disabled' : ''}>${L('見張り係を動かす', 'Run the Watcher')}</button><a class="btn brand" href="#/growth" style="display:inline-flex;align-items:center;text-decoration:none">${L('仕事を頼む →', 'Give it work →')}</a>`,
+      field(L('AI の係', 'AI agents'), String(ai)) + field(L('決まりで動く係', 'Rule-based agents'), String(CARDS.length - ai)) + field(L('今動いている係', 'Working now'), [...working].map(roleName).map(esc).join('、') || '—') + field(L('AI の実行', 'AI runs'), String(S.runs.length)))
+    + card(L('係の図', 'Agent graph'), graph + `<p class="weak">${L('係どうしは直接やりとりしません。進行役が仕事を渡します。設計係が変更をデータ・API・画面に分け、3 つの係は自分の担当のファイルしか書けません。合否・範囲・安全の判定は、AI ではない係が受け持ちます。', 'Agents never talk to each other; the orchestrator hands work out. The Architect splits a change into data, API and UI, and each specialist can only write its own files. Pass/fail, scope and safety are decided by rule-based agents, not AIs.')}</p>`)
+    + `<div class="cols"><div>${card(L('今動いている係の手元', 'On the desks right now'), desks ? `<div class="desks">${desks}</div>` : `<p class="weak">${L('今は、どの係も待機しています。', 'Every agent is idle.')}</p>`)}</div><div>${card(L('今の動き (新しい順)', 'Live activity (newest first)'), feed)}</div></div>`;
 }
 
 function navFor() {
