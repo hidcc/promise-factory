@@ -2,7 +2,10 @@
 mod access;
 mod agents;
 mod factory;
-mod lifecycle;
+/// 関所は別のクレート (gate/)。Workers では同じコードを WASM で使う
+mod lifecycle {
+    pub use pf_gate::*;
+}
 mod runner;
 mod store;
 
@@ -286,7 +289,7 @@ async fn create_project(State(app): State<Shared>, h: HeaderMap, Json(b): Json<V
     }
     let list = store::projects_list(&app.db).await?;
     let id = format!("live{}", list.iter().filter(|p| p.kind == "live").count() + 1);
-    let p = Project { id: id.clone(), name, kind: "live".into(), start_cmd: cmd, port_base: store::next_port_base(&app.db, 4210).await?, doc_name: if doc_name.is_empty() { "引き継ぎ文書".into() } else { doc_name }, doc_text, version: 0, general: json!({}), accepted_by: None, accepted_at: None, ingest: None };
+    let p = Project { id: id.clone(), name, kind: "live".into(), start_cmd: cmd, port_base: store::next_port_base(&app.db, std::env::var("PF_PORT_FIRST").ok().and_then(|x| x.parse().ok()).unwrap_or(4210)).await?, doc_name: if doc_name.is_empty() { "引き継ぎ文書".into() } else { doc_name }, doc_text, version: 0, general: json!({}), accepted_by: None, accepted_at: None, ingest: None };
     let dir = app.app_dir(&id);
     let _ = std::fs::remove_dir_all(app.dir(&id));
     copy_tree(&src, &dir)?;
@@ -458,16 +461,18 @@ async fn main() -> anyhow::Result<()> {
     let db = sqlx::postgres::PgPoolOptions::new().max_connections(8).connect(&std::env::var("DATABASE_URL")?).await?;
     store::migrate(&db).await?;
     let app: Shared = Arc::new(App {
-        db, llm: agents::Llm::from_env(), data: root.join("data"), root: root.clone(),
+        db, llm: agents::Llm::from_env(), data: std::env::var("PF_DATA").map(PathBuf::from).unwrap_or_else(|_| root.join("data")), root: root.clone(),
         procs: Mutex::new(HashMap::new()), jobs: Mutex::new(HashMap::new()),
         dev_user: std::env::var("PF_DEV_USER").ok().filter(|s| !s.is_empty()),
         access: access::Access::from_env(),
+        sandbox: std::env::var("PF_SANDBOX").map(|x| x == "docker").unwrap_or(false),
+        demo_repo: std::env::var("PF_DEMO_REPO").ok().filter(|s| !s.is_empty()),
         admins: std::env::var("PF_ADMINS").unwrap_or_default().split(',').map(|s| s.trim().to_lowercase()).filter(|s| !s.is_empty()).collect(),
     });
 
     // デモのプロジェクトは必ず用意する
     if store::project_get(&app.db, "demo").await?.is_none() {
-        let demo = Project { id: "demo".into(), name: "経費申請システム (みなと商事・架空)".into(), kind: "demo".into(), start_cmd: "node server.js".into(), port_base: store::next_port_base(&app.db, 4210).await?, doc_name: "fde-docs/handover.md".into(), doc_text: std::fs::read_to_string(root.join("fde-docs/handover.md"))?, version: 0, general: json!({}), accepted_by: None, accepted_at: None, ingest: None };
+        let demo = Project { id: "demo".into(), name: "経費申請システム (みなと商事・架空)".into(), kind: "demo".into(), start_cmd: "node server.js".into(), port_base: store::next_port_base(&app.db, std::env::var("PF_PORT_FIRST").ok().and_then(|x| x.parse().ok()).unwrap_or(4210)).await?, doc_name: "fde-docs/handover.md".into(), doc_text: std::fs::read_to_string(root.join("fde-docs/handover.md"))?, version: 0, general: json!({}), accepted_by: None, accepted_at: None, ingest: None };
         store::project_put(&app.db, &demo).await?;
         seed_demo_files(&app, &demo).await?;
     }
@@ -512,7 +517,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/p/:pid/:which/*rest", any(proxy))
         .with_state(app);
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await?;
-    println!("Promise Factory: http://127.0.0.1:{port}");
+    println!("Promise Factory: http://127.0.0.1:{port} / AI: {} / 隔離: {} / PR の出口: {}", app_for_shutdown.llm.name(), if app_for_shutdown.sandbox { "docker" } else { "なし" }, app_for_shutdown.demo_repo.clone().unwrap_or_else(|| "なし".into()));
     // 止めるときは、立てていた業務アプリも一緒に止める
     let closing = app_for_shutdown.clone();
     axum::serve(listener, router)

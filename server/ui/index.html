@@ -300,8 +300,9 @@ function recordChange(c) {
   if (c.plan && c.plan.targets.length) main += card('何が変わるか', c.plan.targets.map(targetHtml).join(''));
   if (c.results && ['passed', 'failed', 'confirmed'].includes(k)) main += card('確かめた結果', resultsHtml(c));
   const notes = (c.builderNotes || []).map((n) => `<p><b>AI の説明${n.repair ? ' (直し)' : ''}:</b> ${esc(n.text)}</p>`).join('');
+  const commit = c.commit ? `<p><b>git:</b> <code>change/${esc(c.id)}</code> → main (${esc(c.commit)})${c.pr ? ` ・ <a href="${esc(c.pr)}" target="_blank" rel="noopener">Pull Request</a>` : ''}・第 ${c.releasedVersion} 版の札 <code>v${c.releasedVersion}</code></p>` : '';
   const admins = c.adminApprovedBy ? `<p><b>管理者の承認:</b> ${esc(c.adminApprovedBy)}</p>` : '';
-  main += `<details class="more" data-key="more-${c.id}"><summary>くわしく (説明・記録・コードの差分)</summary>${admins}${notes}${timeline(S.events.filter((e) => e.body.includes(c.id)))}${c.diff ? `<pre>${esc(c.diff)}</pre>` : ''}</details>`;
+  main += `<details class="more" data-key="more-${c.id}"><summary>くわしく (説明・記録・コードの差分)</summary>${admins}${commit}${notes}${timeline(S.events.filter((e) => e.body.includes(c.id)))}${c.diff ? `<pre>${esc(c.diff)}</pre>` : ''}</details>`;
   const side = c.preview && ['passed', 'failed'].includes(k) ? card('直した後の見本', `<iframe title="直した後の見本" src="p/${pid}/preview/?t=${encodeURIComponent(c.verifiedAt)}" style="height:520px"></iframe>`) : '';
   const fields = field('状態', statusBadge(c)) + field('頼んだ人', esc(c.by)) + field('日時', esc(c.at));
   return pagehead('変', `変更依頼 ${c.id}`, c.request, actions, fields) + pathHtml(c) + (side ? `<div class="cols"><div>${main}</div><div>${side}</div></div>` : `<div class="one">${main}</div>`);

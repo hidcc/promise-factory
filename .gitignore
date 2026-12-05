@@ -8,3 +8,5 @@ node_modules/
 /data/
 /proofs/.lake/
 /notebook/
+/data-test/
+/gate/target/

@@ -19,6 +19,16 @@
 `PF_ACCESS_*` を外して `PF_DEV_USER` を足し、`./scripts/restart-rust.sh`。
 `factory/` 以下の Node 版は最初の試作で、下の説明はその版のもの。
 
+## 理想の構成へ (ideal の枝、2026-12-05)
+
+| 部品 | できたこと | まだのこと |
+|---|---|---|
+| 関所 | `gate/` に切り出し、本体 (native) と Workers (WASM) で同じ Rust のコードを使う。WASM も Lean の表 2,400 件と全件一致 (`node gate/test-wasm.mjs`) | — |
+| 入口 | `edge/`: Workers + Hono。`POST /gate/advance` と `/gate/change` が WASM の関所で判定する。`wrangler dev` で確認済み | Cloudflare への配備、画面と API の本体を Workers に移すこと |
+| 変更の出口 | 確定のたびに `data/projects/<id>/repo` の git に「枝 `change/<番号>` → main へ合流 → 版の札」を残す。origin があれば push する | 顧客の GitHub に Pull Request を開くこと |
+| 試験用の本体 | `./scripts/test-instance.sh` (14300 番、DB は pf_test)。公開中のものに触れずに試せる | — |
+| 隔離環境・Claude API・管理された DB・Aeneas・SSO | — | 未着手 (費用・鍵・アカウントの判断が要る) |
+
 ## 動かす
 
 Node.js 22 と、手元で動く `claude` コマンド (Claude Code) が要ります。

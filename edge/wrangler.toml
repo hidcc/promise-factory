@@ -1,0 +1,13 @@
+name = "promise-factory-edge"
+main = "src/index.js"
+compatibility_date = "2026-11-01"
+account_id = "9d2533a173cb318357eb9d64870d3ba8"
+# 本番の入口。Cloudflare Access の後ろ、Tunnel (本体) の前に立つ。workers.dev には出さない
+workers_dev = false
+routes = [{ pattern = "promise-7aec80b5.hidenori-lab.com/*", zone_name = "hidenori-lab.com" }]
+
+# 関所の WASM (gate/ を wasm32 にビルドしたもの)。npm run gate で作り直す
+[[rules]]
+type = "CompiledWasm"
+globs = ["**/*.wasm"]
+fallthrough = true

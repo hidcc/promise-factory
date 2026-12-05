@@ -1,6 +1,7 @@
 import gen, all as ja, re
 from gen import *
 TR = {
+'通った操作だけ':'allowed actions only','係ごとに依頼':'one brief per role','確定を記録':'records confirm','枝と PR':'branch + PR','確定版を入替':'swaps live app','WASM も一致':'WASM matches too','new・関所 (WASM) で事前判定':'new · gate (WASM) pre-check','claude cli / new・openai api':'claude cli / new · openai api','隔離環境':'Sandbox','new・未確定のコードは docker':'new · unconfirmed code in docker','関所 (pf-gate)':'Gate (pf-gate)','new・native と wasm で同じ rust':'new · same rust, native + wasm','定理 14 本・型 3 つ':'14 theorems · 3 schemas','new・証明 + rust + wasm':'new · proofs + rust + wasm','new・変更 1 件 = 1 本':'new · one per change','記録係 (git)':'Librarian (git)','new・枝 → main → 版の札':'new · branch → main → tag','確定版':'live',
 '管理者・従業員':'Admin / Employee','本人確認 (メール)':'identity (email)','rust 本体・JWT 検証':'rust core · jwt check','AI の係 ×4':'AI agents ×4','読み込み・計画・改修・説明':'read · plan · build · explain',
 '業務アプリ':'Business app','確定版 / 作業中 / 検証用':'live / preview / check','関所':'Gate','lifecycle.rs・ai ではない':'lifecycle.rs · not ai','docker・正本':'docker · source of truth','実行係':'Runner','runner.rs・合否を決める':'runner.rs · decides pass/fail',
 '定理 14 本':'14 theorems','遷移表':'Transition table','2,400 遷移の json':'2,400 transitions (json)','コードを直す':'edits code','遷移を検査':'checks transition','結果を記録':'stores results','確認例を実行':'runs check cases',
@@ -31,13 +32,14 @@ A = tbl(['Layer', 'What', 'Technical detail'], [
  ['Proofs', 'Lean 4.36.0 (no Mathlib)', '14 theorems, only propext and Quot.sound, no sorry. <code>lake exe export</code> writes 2,400 transitions, 30 permissions, 28 gate rows; <code>cargo test</code> checks the Rust code matches all of them.'],
  ['Weak points', '—', 'Runs on one PC / app isolation is only folders and processes / the Rust code is checked against the table, not proved itself / some scope classification still relies on the AI reading the request.'],
 ])
-B = tbl(['Today', 'Status', 'Technical detail'], [
- ['Three-step flow', 'done', 'Request → AI changes and verifies → Confirm. An in-scope plan proceeds as the requester\'s own approval (<code>ApprovePlan</code>) and runs straight through build and verification. The plan is reviewed next to the results before confirming. The Lean model is unchanged.'],
- ['Less text on screen', 'done', 'One-line verdict first. Passed promises are folded; only failures are open. Notes, log and diff sit under "Details".'],
- ['Uniform proofs', 'done', 'Three schemas only: step properties by <code>machine</code>, invariants via <code>Invariant I</code> and <code>Invariant.holds</code>, permissions by <code>roles</code>; numeric gate by <code>gate</code>.'],
- ['Check on every push', 'done (GitHub Actions)', '<code>lake build</code> → <code>lake exe export</code> → no diff in the table → <code>cargo test</code>.'],
- ['Architecture page', 'done', 'Served at <code>/stack</code>. Logos and fonts are embedded; no outside requests.'],
- ['Judge access', 'waiting for the owner', 'Add judges to the Access policy. New sign-ins are registered as employees.'],
+B = tbl(['Added today', 'Status', 'Technical detail'], [
+ ['Workers as the front door', 'live', '<code>edge/</code> (Workers + Hono) runs on the route behind Access and in front of the Tunnel. Actions on a change are pre-checked with the WASM gate against the current state; denied ones get a 400 at the edge (<code>x-pf-gate: edge</code>). Everything else is passed through. If the state cannot be read, the request is passed on and the core gate decides.'],
+ ['One gate, one codebase', 'live', '<code>gate/</code> (pf-gate): the same Rust functions, native in the core and wasm32 on Workers. The WASM also matches all 2,400 transitions, 30 permissions and 28 gate rows from Lean.'],
+ ['Sandbox per change', 'live (Docker)', 'Unconfirmed code (preview and check copies) runs in <code>docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges --memory 256m --pids-limit 128 --user 1000:1000</code> with the workspace mounted read-only. It still shares the host network; outbound traffic is not blocked.'],
+ ['One Pull Request per change', 'live (demo project)', 'On confirm: branch <code>change/&lt;id&gt;</code>, push to the customer repo, open a PR, merge to main, tag the version. The commit message carries requester, confirmer, changed promises and check results.'],
+ ['AI agents over an API', 'implemented, not verified', 'With <code>OPENAI_API_KEY</code> set the agents use the OpenAI API. The Builder gets three tools limited to its workspace (list, read, write). Without a key it stays on the Claude CLI. Not yet run against the real API.'],
+ ['3-step flow, UI, proof schemas, CI', 'live', 'Request → AI changes and verifies → Confirm. Three proof schemas. Every push checks proofs → no table diff → Rust → WASM match.'],
+ ['Not yet', '—', 'UI/API core and DB still on the Linux PC / blocking outbound traffic from the sandbox / proving the code with Aeneas / SSO / Slack and Teams'],
 ])
 C = tbl(['Part', 'Now', 'Ideal', 'Why / caveat'], [
  ['Where it runs', 'One Linux PC', 'A disposable sandbox per change (e.g. Cloudflare Containers), or a runner inside the customer network', 'AI edits and check runs are isolated per change, and nothing depends on one PC.'],
@@ -49,7 +51,7 @@ C = tbl(['Part', 'Now', 'Ideal', 'Why / caveat'], [
  ['Identity and roles', 'Access email + own user table', 'Map company SSO groups to roles', 'Follows the company\'s existing directory.'],
  ['Where to ask', 'Browser', 'Slack / Teams as well', 'People can ask where they already work.'],
 ])
-EN_D = {'a': ('Now', 'What runs today: the Rust core on a Linux PC, Cloudflare as entry and lock.'), 'b': ('After today', 'Today\'s additions (new) on top of the current stack.'), 'c': ('Ideal', 'No single PC: each change is built in its own sandbox and returned as a PR.')}
+EN_D = {'a': ('Now', 'What runs today: the Rust core on a Linux PC, Cloudflare as entry and lock.'), 'b': ('Today (live)', 'The no-cost parts of the ideal design, now in production. "new" marks today\'s additions.'), 'c': ('Ideal', 'No single PC: each change is built in its own sandbox and returned as a PR.')}
 LEG_EN = '<div class="legend"><span><span class="sw"></span>request path</span><span><span class="sw n"></span>internal</span><span><span class="sw n dash"></span>dev / checks</span></div>'
 def section(lang):
     out = ''

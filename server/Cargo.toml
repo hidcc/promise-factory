@@ -4,6 +4,7 @@ version = "0.2.0"
 edition = "2021"
 
 [dependencies]
+pf-gate = { path = "../gate" }
 anyhow = "1"
 axum = "0.7"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }

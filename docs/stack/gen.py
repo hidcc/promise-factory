@@ -59,13 +59,32 @@ def now(extra=False):
 def a():
     g, e, n = now(); e.append(G.h(0, 1, 1, 'n dash', 'git push')); return canvas(2, g, e, n)
 def b():
-    g, e, n = now(True)
-    e += [G.v(0, 1, 2, 'n dash', 'push で起動'), G.h(0, 1, 2, 'n dash', '失敗なら赤'), G.v(3, 1, 2, 'n', '状態を配る'), G.h(3, 4, 2, 'n', '同じ画面内'), G.h(4, 5, 2, 'n', '見本を見る')]
-    n += [G.node(0, 2, 'actions', 'GitHub Actions', 'new・lake build + cargo test'),
-          G.node(1, 2, 'lean', '証明の型 3 つ', 'new・machine / roles / gate'),
-          G.node(3, 2, 'ui', '画面 (3 段)', 'new・頼む→確かめる→確定'),
-          G.node(4, 2, 'doc', '構成図ページ', 'new・/stack'),
-          G.node(5, 2, 'people', '審査員の入口', 'new・access に追加')]
+    g = [G.group('ga', 1, 3, 0, 0, 'cloudflare', 'Cloudflare'),
+         G.group('gb', 4, 6, 0, 2, 'ubuntu', 'Linux PC (Ubuntu 26.04・systemd)'),
+         G.group('ga-nested', 1, 2, 1, 1, 'lean', 'proofs/')]
+    e = [G.h(0, 1, 0, 'e', 'HTTPS'), G.h(1, 2, 0, 'e', 'JWT'), G.h(2, 3, 0, 'e', '通った操作だけ'), G.h(3, 4, 0, 'e', '127.0.0.1:4200'),
+         G.h(4, 5, 0, 'n', '係ごとに依頼'), G.h(5, 6, 0, 'n', 'コードを直す'),
+         G.v(4, 0, 1, 'n', '遷移を検査'), G.h(4, 5, 1, 'n', 'sqlx'), G.h(6, 5, 1, 'n', '結果を記録'), G.v(6, 1, 0, 'n', '確認例を実行'),
+         G.v(4, 1, 2, 'n', '確定を記録'), G.h(4, 3, 2, 'n', '枝と PR'), G.h(4, 5, 2, 'n', '確定版を入替'),
+         G.h(1, 2, 1, 'n dash', 'lake exe export'), G.h(2, 4, 1, 'n dash', 'cargo test'), G.v(2, 1, 0, 'n dash', 'WASM も一致'),
+         G.v(1, 2, 1, 'n dash', 'lake build'), G.h(0, 1, 2, 'n dash', 'push で起動')]
+    n = [G.node(0, 0, 'user', '管理者・従業員', 'browser'),
+         G.node(1, 0, 'cloudflare', 'Cloudflare Access', '本人確認 (メール)'),
+         G.node(2, 0, 'hono', 'Workers + Hono', 'new・関所 (WASM) で事前判定'),
+         G.node(3, 0, 'cloudflare', 'Cloudflare Tunnel', 'cloudflared'),
+         G.node(4, 0, 'rust', 'axum', 'rust 本体・JWT 検証'),
+         G.node(5, 0, 'claude', 'AI の係 ×4', 'claude cli / new・openai api'),
+         G.node(6, 0, 'docker', '隔離環境', 'new・未確定のコードは docker'),
+         G.node(4, 1, 'gate', '関所 (pf-gate)', 'new・native と wasm で同じ rust'),
+         G.node(5, 1, 'postgresql', 'PostgreSQL 16', 'docker・正本'),
+         G.node(6, 1, 'runner', '実行係', 'runner.rs・合否を決める'),
+         G.node(1, 1, 'lean', 'Lean 4', '定理 14 本・型 3 つ'),
+         G.node(2, 1, 'table', '遷移表', '2,400 遷移の json'),
+         G.node(0, 2, 'github', 'GitHub', 'private repo'),
+         G.node(1, 2, 'actions', 'GitHub Actions', 'new・証明 + rust + wasm'),
+         G.node(3, 2, 'pr', 'Pull Request', 'new・変更 1 件 = 1 本'),
+         G.node(4, 2, 'ledger', '記録係 (git)', 'new・枝 → main → 版の札'),
+         G.node(5, 2, 'nodejs', '業務アプリ', '確定版')]
     return canvas(3, g, e, n)
 def c():
     g = [G.group('ga', 1, 3, 0, 0, 'cloudflare', 'Cloudflare'),
@@ -99,7 +118,7 @@ def page(title, lede, body):
     i = t.index('<body>'); head = t[:i]
     return head + f'<body>\n<div class="page">\n<header class="head"><div><div class="kicker">promise-factory / stack / 2026-12-05</div><h1>{title}</h1></div><p class="lede">{lede}</p></header>\n{body}\n</div>\n</body>\n</html>'
 D = {'a': ('今の構成', 'いま動いている形。Rust の本体が Linux PC にあり、Cloudflare は入口と鍵。', a),
-     'b': ('今日の実装後', '今の構成に、今日足すもの (new) を加えた形。', b),
+     'b': ('今日の構成 (本番)', '理想の構成のうち、費用のかからない部分を本番に入れた形。new が今日入れたもの。', b),
      'c': ('理想の構成', 'PC に頼らず、変更ごとに隔離した環境で直し、顧客の GitHub に PR で返す形。', c)}
 if __name__ == '__main__':
     for k, (t, l, f) in D.items():
