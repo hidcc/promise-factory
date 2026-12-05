@@ -28,6 +28,14 @@ jobs:
           ! grep -E 'sorryAx' axioms.txt
       # Rust の実装が、遷移表と全件一致すること
       - uses: dtolnay/rust-toolchain@stable
-      - name: cargo test
-        working-directory: server
-        run: cargo test
+      - name: cargo test (本体と関所)
+        run: |
+          (cd gate && cargo test)
+          (cd server && cargo test)
+      # WASM にした関所も、同じ表と全件一致すること (Workers で使うもの)
+      - name: wasm gate matches the table
+        run: |
+          rustup target add wasm32-unknown-unknown
+          (cd gate && cargo build --release --target wasm32-unknown-unknown)
+          node gate/test-wasm.mjs
+          cmp gate/target/wasm32-unknown-unknown/release/pf_gate.wasm edge/src/gate.wasm || echo "::warning::edge/src/gate.wasm が gate/ の最新と違います (npm run gate で作り直す)"

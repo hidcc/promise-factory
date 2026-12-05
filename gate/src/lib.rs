@@ -1,5 +1,5 @@
 //! 変更依頼の進み方 (ライフサイクル)。
-//! proofs/PromiseFactory/Lifecycle.lean と同じ定義。Lean 側で安全性を証明し、
+//! proofs/PromiseFactory/Lifecycle.lean と同じ定義。本体は native で、Workers は WASM で、同じこのコードを使う。Lean 側で安全性を証明し、
 //! ここのテストは Lean が書き出した遷移表 (proofs/transitions.json) との全件一致を確かめる。
 
 use serde::{Deserialize, Serialize};
@@ -139,6 +139,56 @@ pub fn gate_change(field_may_change: bool, range: Option<(u64, u64)>, value: Opt
         None => true,
         Some((lo, hi)) => matches!(value, Some(n) if lo <= n && n <= hi),
     }
+}
+
+// ================= WASM の口 =================
+// 数だけでやりとりする。状態と出来事の番号は下の並び順。
+
+pub const STATUSES: [Status; 10] = [Status::Planning, Status::NeedsInfo, Status::AwaitingPlan, Status::Escalated, Status::Building, Status::Passed, Status::Failed, Status::Confirmed, Status::Discarded, Status::Errored];
+pub const KINDS: [&str; 10] = ["planReady", "approvePlan", "adminApprove", "adminReject", "verified", "repair", "injectFault", "confirm", "discard", "error"];
+pub const ROLES: [Role; 3] = [Role::Admin, Role::Employee, Role::System];
+
+fn event_from(kind: u32, a: u32, b: u32) -> Option<Event> {
+    Some(match kind {
+        0 => Event::PlanReady(a != 0, b != 0),
+        1 => Event::ApprovePlan,
+        2 => Event::AdminApprove,
+        3 => Event::AdminReject,
+        4 => Event::Verified(a != 0),
+        5 => Event::Repair,
+        6 => Event::InjectFault,
+        7 => Event::Confirm(a != 0),
+        8 => Event::Discard,
+        9 => Event::Error,
+        _ => return None,
+    })
+}
+
+/// 次の状態を 1 つの数で返す: status | repairs << 8 | adminApproved << 16 | lastVerifyPass << 17。進めないときは -1
+#[no_mangle]
+pub extern "C" fn pf_step(status: u32, repairs: u32, admin_approved: u32, last_verify_pass: u32, kind: u32, a: u32, b: u32) -> i32 {
+    let (Some(&st), Some(e)) = (STATUSES.get(status as usize), event_from(kind, a, b)) else { return -1 };
+    if repairs > 255 {
+        return -1;
+    }
+    let s = Life { status: st, repairs: repairs as u8, admin_approved: admin_approved != 0, last_verify_pass: last_verify_pass != 0 };
+    match step(s, e) {
+        Some(n) => (STATUSES.iter().position(|x| *x == n.status).unwrap() as i32) | (n.repairs as i32) << 8 | (n.admin_approved as i32) << 16 | (n.last_verify_pass as i32) << 17,
+        None => -1,
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn pf_may(role: u32, kind: u32, a: u32, b: u32) -> u32 {
+    match (ROLES.get(role as usize), event_from(kind, a, b)) {
+        (Some(&r), Some(e)) => may(r, e) as u32,
+        _ => 0,
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn pf_gate_change(field_may_change: u32, has_range: u32, lo: u64, hi: u64, has_value: u32, value: u64) -> u32 {
+    gate_change(field_may_change != 0, (has_range != 0).then_some((lo, hi)), (has_value != 0).then_some(value)) as u32
 }
 
 #[cfg(test)]

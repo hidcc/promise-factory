@@ -28,6 +28,10 @@ pub struct App {
     pub procs: Mutex<HashMap<u16, Child>>,
     pub jobs: Mutex<HashMap<String, Job>>,
     pub dev_user: Option<String>,
+    /// 未確定のコードを Docker の隔離環境で動かすか (PF_SANDBOX=docker)
+    pub sandbox: bool,
+    /// 確定のたびに Pull Request を開く先 (PF_DEMO_REPO=owner/name。デモのプロジェクト用)
+    pub demo_repo: Option<String>,
     pub access: Option<crate::access::Access>,
     pub admins: Vec<String>,
 }
@@ -85,8 +89,21 @@ impl App {
     pub async fn start_app(&self, dir: &Path, port: u16, cmd: &str) -> Result<()> {
         self.stop_app(port).await;
         let log = std::fs::File::create(dir.join(".start.log"))?;
-        let mut child = tokio::process::Command::new("sh").arg("-c").arg(format!("exec {cmd}")).current_dir(dir).env("PORT", port.to_string())
-            .stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(log).kill_on_drop(true).spawn()?;
+        // まだ確定していないコード (作業中の見本 +2、検証用 +3) は、変更ごとに使い捨ての隔離環境で動かす。
+        // 確定版 (+1) は人が確定したコードなので、これまでどおり直接動かす。
+        let sandbox = self.sandbox && port % 10 != 1;
+        let mut command = if sandbox {
+            let mut c = tokio::process::Command::new("docker");
+            c.args(["run", "--rm", "--name", &Self::box_name(port), "--network", "host", "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--memory", "256m", "--pids-limit", "128", "--user", "1000:1000", "-e"])
+                .arg(format!("PORT={port}")).arg("-v").arg(format!("{}:/app:ro", dir.display())).arg("-v").arg(format!("{}:/node_modules:ro", self.root.join("node_modules").display()))
+                .args(["-w", "/app", "node:22-alpine", "sh", "-c"]).arg(format!("exec {cmd}"));
+            c
+        } else {
+            let mut c = tokio::process::Command::new("sh");
+            c.arg("-c").arg(format!("exec {cmd}")).current_dir(dir).env("PORT", port.to_string());
+            c
+        };
+        let mut child = command.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(log).kill_on_drop(true).spawn()?;
         let client = reqwest::Client::new();
         for _ in 0..80 {
             tokio::time::sleep(Duration::from_millis(100)).await;
@@ -100,13 +117,23 @@ impl App {
             }
         }
         let _ = child.kill().await;
+        self.remove_box(port).await;
         bail!("アプリが時間内に起動しませんでした")
+    }
+    fn box_name(port: u16) -> String {
+        format!("pf-sandbox-{port}")
+    }
+    async fn remove_box(&self, port: u16) {
+        if self.sandbox && port % 10 != 1 {
+            let _ = tokio::process::Command::new("docker").args(["rm", "-f", &Self::box_name(port)]).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().await;
+        }
     }
     pub async fn stop_app(&self, port: u16) {
         let child = self.procs.lock().unwrap().remove(&port);
         if let Some(mut c) = child {
             let _ = c.kill().await;
         }
+        self.remove_box(port).await;
     }
 
     /// 実行係: 見本とは別に立てたアプリで確認例を実行する
@@ -429,6 +456,71 @@ impl App {
     }
 
     // ================= 4. 確定 =================
+    /// 確定する変更を、プロジェクトごとの git リポジトリに「枝 change/<番号> → main へ合流 → 版の札」として残す。
+    /// 返すのは変更のコミットの短い番号。origin があれば枝と main を push する (Pull Request を開くのは次の段)
+    fn git_record(&self, pid: &str, ch: &store::Ch, by: &str, old_app: &Path, ws: &Path, version: i32) -> Result<String> {
+        let repo = self.dir(pid).join("repo");
+        let git = |args: &[&str]| -> Result<String> {
+            let out = std::process::Command::new("git").current_dir(&repo).args(["-c", "user.name=Promise Factory", "-c", "user.email=promise-factory@localhost", "-c", "commit.gpgsign=false"]).args(args).output()?;
+            if !out.status.success() {
+                return Err(anyhow!("git {}: {}", args.join(" "), String::from_utf8_lossy(&out.stderr).trim().to_string()));
+            }
+            Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+        };
+        let replace = |from: &Path| -> Result<()> {
+            for e in std::fs::read_dir(&repo)? {
+                let e = e?;
+                if e.file_name() != ".git" {
+                    if e.file_type()?.is_dir() { std::fs::remove_dir_all(e.path())? } else { std::fs::remove_file(e.path())? }
+                }
+            }
+            Self::copy_dir(from, &repo)
+        };
+        if !repo.join(".git").exists() {
+            std::fs::create_dir_all(&repo)?;
+            git(&["init", "-q", "-b", "main"])?;
+            replace(old_app)?;
+            git(&["add", "-A"])?;
+            git(&["commit", "-q", "--allow-empty", "-m", &format!("第 {version} 版 (開発担当から受け取った版)")])?;
+            git(&["tag", "-f", &format!("v{version}")])?;
+        }
+        let branch = format!("change/{}", ch.id);
+        git(&["checkout", "-q", "main"])?;
+        git(&["checkout", "-q", "-B", &branch])?;
+        replace(ws)?;
+        git(&["add", "-A"])?;
+        let empty = vec![];
+        let targets: Vec<String> = ch.data["plan"]["targets"].as_array().unwrap_or(&empty).iter().map(|t| format!("- {} ({}) {}", s(t, "id"), s(t, "action"), s(t, "statement"))).collect();
+        let results = ch.data["results"].as_array().unwrap_or(&empty);
+        let cases: i64 = results.iter().map(|r| r["ran"].as_i64().unwrap_or(0)).sum();
+        let body = format!("{}: {}\n\n頼んだ人: {}\n確定した人: {}\n\n変えた約束:\n{}\n\n検証: 約束 {} 個・確認例 {} 個がすべて合格 (確定の直前に実行)", ch.id, ch.request, ch.by_name, by, targets.join("\n"), results.len(), cases);
+        git(&["commit", "-q", "--allow-empty", "-m", &body])?;
+        let commit = git(&["rev-parse", "--short", "HEAD"])?;
+        // 出口が決まっていれば、合流の前に枝を push して Pull Request を開く。その後 main を push すると、PR は合流済みになる
+        let remote = if pid == "demo" { self.demo_repo.clone() } else { None };
+        let mut pr = None;
+        if let Some(r) = &remote {
+            let url = format!("https://github.com/{r}.git");
+            if git(&["remote", "get-url", "origin"]).is_err() {
+                git(&["remote", "add", "origin", &url])?;
+                // デモはやり直すたびに履歴を作り直すので、最初の版は上書きで送る
+                git(&["push", "-q", "--force", "origin", &format!("v{version}^{{commit}}:refs/heads/main")])?;
+            }
+            git(&["push", "-q", "--force", "origin", &branch])?;
+            let out = std::process::Command::new("gh").current_dir(&repo).args(["pr", "create", "--repo", r, "--base", "main", "--head", &branch, "--title", &format!("{}: {}", ch.id, ch.request), "--body", &body]).output()?;
+            if out.status.success() {
+                pr = Some(String::from_utf8_lossy(&out.stdout).trim().to_string());
+            }
+        }
+        git(&["checkout", "-q", "main"])?;
+        git(&["merge", "-q", "--no-ff", &branch, "-m", &format!("確定: {} を第 {} 版として反映", ch.id, version + 1)])?;
+        git(&["tag", "-f", &format!("v{}", version + 1)])?;
+        if remote.is_some() {
+            git(&["push", "-q", "origin", "main"])?;
+        }
+        Ok(match pr { Some(url) => format!("{commit} {url}"), None => commit })
+    }
+
     pub async fn confirm(&self, pid: &str, cid: &str, by: &str) -> Result<()> {
         let mut ch = store::change_get(&self.db, pid, cid).await?.ok_or(anyhow!("変更がありません"))?;
         // 押された時点でもう一度、全部の確認例を実行する。画面の表示ではなく、この結果で決める
@@ -443,6 +535,17 @@ impl App {
         let promises = store::promises_list(&self.db, pid).await?;
         let (app, ws) = (self.app_dir(pid), self.ws_dir(pid, cid));
         Self::copy_dir(&app, &self.dir(pid).join("releases").join(format!("v{}", p.version)).join("app"))?;
+        // 変更 1 件 = 枝 1 本。確定版の履歴を git に残す (失敗しても確定は止めない)
+        match self.git_record(pid, &ch, by, &app, &ws, p.version) {
+            Ok(out) => {
+                let mut it = out.splitn(2, ' ');
+                ch.data["commit"] = json!(it.next().unwrap_or(""));
+                if let Some(url) = it.next() {
+                    ch.data["pr"] = json!(url);
+                }
+            }
+            Err(e) => self.log(pid, "記録係", "git の記録に失敗", &format!("{}: {e}", ch.id)).await,
+        }
         std::fs::remove_dir_all(&app)?;
         Self::copy_dir(&ws, &app)?;
         let empty = vec![];

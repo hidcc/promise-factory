@@ -48,7 +48,10 @@ pub trait Agent {
 /// AI の呼び出し口。別のモデルに替えるときはここに足す
 #[derive(Clone)]
 pub enum Llm {
+    /// 手元の Claude CLI を子プロセスで呼ぶ
     ClaudeCli { model: String },
+    /// OpenAI の API を直接呼ぶ (OPENAI_API_KEY があるとき)。道具は、作業フォルダの中だけを読み書きできる 3 つを自前で渡す
+    OpenAi { key: String, model: String, base: String },
 }
 
 pub struct Answer {
@@ -59,12 +62,92 @@ pub struct Answer {
 
 impl Llm {
     pub fn from_env() -> Llm {
+        let key = std::env::var("OPENAI_API_KEY").unwrap_or_default();
+        if !key.trim().is_empty() && std::env::var("PF_LLM").map(|x| x != "claude").unwrap_or(true) {
+            return Llm::OpenAi { key: key.trim().to_string(), model: std::env::var("PF_OPENAI_MODEL").unwrap_or_else(|_| "gpt-4.1".into()), base: std::env::var("OPENAI_BASE_URL").unwrap_or_else(|_| "https://api.openai.com/v1".into()) };
+        }
         Llm::ClaudeCli { model: std::env::var("PF_MODEL").unwrap_or_else(|_| "sonnet".into()) }
+    }
+    pub fn name(&self) -> String {
+        match self {
+            Llm::ClaudeCli { model } => format!("Claude CLI ({model})"),
+            Llm::OpenAi { model, .. } => format!("OpenAI API ({model})"),
+        }
+    }
+
+    /// 作業フォルダの中の相対パスだけを通す
+    fn inside(cwd: &std::path::Path, rel: &str) -> Result<PathBuf> {
+        let p = std::path::Path::new(rel);
+        if p.is_absolute() || p.components().any(|c| !matches!(c, std::path::Component::Normal(_) | std::path::Component::CurDir)) {
+            bail!("作業フォルダの外は扱えません: {rel}");
+        }
+        Ok(cwd.join(p))
+    }
+    fn list_files(dir: &std::path::Path, base: &std::path::Path, out: &mut Vec<String>) {
+        for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let name = e.file_name().to_string_lossy().to_string();
+            if name.starts_with('.') || name == "node_modules" {
+                continue;
+            }
+            if e.path().is_dir() { Self::list_files(&e.path(), base, out) } else if let Ok(r) = e.path().strip_prefix(base) { out.push(r.to_string_lossy().to_string()) }
+        }
+    }
+    fn run_tool(cwd: &std::path::Path, name: &str, args: &Value) -> String {
+        let path = args["path"].as_str().unwrap_or("");
+        let r: Result<String> = (|| match name {
+            "list_files" => { let mut v = Vec::new(); Self::list_files(cwd, cwd, &mut v); v.sort(); Ok(v.join("\n")) }
+            "read_file" => Ok(std::fs::read_to_string(Self::inside(cwd, path)?)?),
+            "write_file" => { let p = Self::inside(cwd, path)?; if let Some(d) = p.parent() { std::fs::create_dir_all(d)?; } std::fs::write(&p, args["content"].as_str().unwrap_or(""))?; Ok(format!("{path} を書きました")) }
+            _ => bail!("知らない道具です: {name}"),
+        })();
+        r.unwrap_or_else(|e| format!("エラー: {e}"))
+    }
+
+    async fn ask_openai(key: &str, model: &str, base: &str, system: &str, prompt: &str, cwd: Option<PathBuf>, tools: &str) -> Result<String> {
+        let client = reqwest::Client::new();
+        let mut messages = vec![serde_json::json!({ "role": "system", "content": system }), serde_json::json!({ "role": "user", "content": prompt })];
+        let with_tools = !tools.is_empty() && cwd.is_some();
+        let tool_defs = serde_json::json!([
+            { "type": "function", "function": { "name": "list_files", "description": "作業フォルダの中のファイルの一覧", "parameters": { "type": "object", "properties": {} } } },
+            { "type": "function", "function": { "name": "read_file", "description": "作業フォルダの中のファイルを読む", "parameters": { "type": "object", "properties": { "path": { "type": "string" } }, "required": ["path"] } } },
+            { "type": "function", "function": { "name": "write_file", "description": "作業フォルダの中のファイルを、渡した中身で丸ごと書き換える", "parameters": { "type": "object", "properties": { "path": { "type": "string" }, "content": { "type": "string" } }, "required": ["path", "content"] } } }
+        ]);
+        for _ in 0..40 {
+            let mut body = serde_json::json!({ "model": model, "messages": messages });
+            if with_tools {
+                body["tools"] = tool_defs.clone();
+            }
+            let res = client.post(format!("{base}/chat/completions")).bearer_auth(key).json(&body).timeout(Duration::from_secs(300)).send().await.map_err(|e| anyhow!("AI を呼び出せませんでした: {e}"))?;
+            let status = res.status();
+            let v: Value = res.json().await?;
+            if !status.is_success() {
+                bail!("AI がエラーを返しました ({status}): {}", v["error"]["message"].as_str().unwrap_or("").chars().take(300).collect::<String>());
+            }
+            let msg = v["choices"][0]["message"].clone();
+            let calls = msg["tool_calls"].as_array().cloned().unwrap_or_default();
+            if calls.is_empty() {
+                return Ok(msg["content"].as_str().unwrap_or("").to_string());
+            }
+            messages.push(msg);
+            let dir = cwd.clone().unwrap();
+            for c in calls {
+                let args: Value = serde_json::from_str(c["function"]["arguments"].as_str().unwrap_or("{}")).unwrap_or(Value::Null);
+                let out = Self::run_tool(&dir, c["function"]["name"].as_str().unwrap_or(""), &args);
+                messages.push(serde_json::json!({ "role": "tool", "tool_call_id": c["id"], "content": out.chars().take(60000).collect::<String>() }));
+            }
+        }
+        bail!("AI の作業が、決めた回数の中で終わりませんでした")
     }
 
     pub async fn ask(&self, system: &str, prompt: &str, cwd: Option<PathBuf>, tools: &str) -> Result<Answer> {
-        let Llm::ClaudeCli { model } = self;
         let started = Instant::now();
+        let model = match self {
+            Llm::OpenAi { key, model, base } => {
+                let text = Self::ask_openai(key, model, base, system, prompt, cwd, tools).await?;
+                return Ok(Answer { text, model: model.clone(), seconds: started.elapsed().as_secs() });
+            }
+            Llm::ClaudeCli { model } => model,
+        };
         let empty = std::env::temp_dir().join("promise-factory-empty");
         std::fs::create_dir_all(&empty)?;
         let mut cmd = tokio::process::Command::new("claude");

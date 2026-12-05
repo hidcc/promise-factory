@@ -1,0 +1,18 @@
+[package]
+name = "pf-gate"
+version = "0.1.0"
+edition = "2021"
+description = "Promise Factory の関所。進み方・権限・範囲の判定の純粋関数。本体 (native) と Workers (WASM) で同じものを使う"
+
+[lib]
+crate-type = ["rlib", "cdylib"]
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+serde_json = "1"
+
+[profile.release]
+opt-level = "s"
+lto = true
