@@ -1,0 +1,62 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><title>Promise Factory — slides</title>
+<style>
+  @font-face { font-family: Inter; src: url(inter.woff2) format('woff2'); font-weight: 100 900; }
+  * { box-sizing: border-box; } body { margin: 0; background: #e2e8f0; font-family: Inter, system-ui, sans-serif; color: #0f172a; }
+  .slide { width: 1920px; height: 1080px; background: #fff; padding: 96px 120px; display: flex; flex-direction: column; margin: 0 auto 24px; position: relative; }
+  .kicker { font-size: 26px; font-weight: 700; letter-spacing: .14em; color: #475569; text-transform: uppercase; }
+  h1 { font-size: 84px; line-height: 1.08; margin: 18px 0 0; font-weight: 700; letter-spacing: -.02em; } h1 em { font-style: normal; color: #02772e; }
+  .foot { position: absolute; left: 120px; right: 120px; bottom: 56px; display: flex; justify-content: space-between; font-size: 22px; color: #64748b; }
+  .foot b { color: #0f172a; }
+  .two { display: grid; grid-template-columns: 1fr 120px 1fr; gap: 0; margin-top: 64px; flex: 1; align-items: stretch; }
+  .side { border: 2px solid #e2e8f0; border-radius: 20px; padding: 44px 48px; }
+  .side h2 { margin: 0 0 8px; font-size: 40px; } .side p.sub { margin: 0 0 28px; font-size: 26px; color: #475569; }
+  .side ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 16px; font-size: 30px; }
+  .side li { display: flex; gap: 16px; align-items: baseline; } .side li i { font-style: normal; font-weight: 700; width: 36px; }
+  .vendor { border-color: #d97706; background: #fffbeb; } .vendor li i { color: #b45309; }
+  .you { border-color: #02772e; background: #f0fdf4; } .you li i { color: #02772e; }
+  .vs { display: grid; place-items: center; font-size: 34px; font-weight: 700; color: #94a3b8; }
+  .goal { margin-top: 28px; font-size: 34px; font-weight: 700; }
+  .vendor .goal { color: #b45309; } .you .goal { color: #02772e; }
+  .flow { display: grid; grid-template-columns: 430px 90px 400px 90px 1fr; margin-top: 56px; flex: 1; align-items: center; }
+  .stack { display: grid; gap: 18px; }
+  .v { border: 2px solid #e2e8f0; border-radius: 16px; padding: 20px 28px; } .v b { font-size: 32px; display: block; } .v span { font-size: 23px; color: #475569; }
+  .arrow { text-align: center; font-size: 54px; color: #94a3b8; }
+  .norm { border: 3px solid #0f172a; border-radius: 20px; padding: 36px 32px; text-align: center; } .norm small { font-size: 22px; letter-spacing: .12em; font-weight: 700; color: #475569; }
+  .norm b { display: block; font-size: 46px; line-height: 1.15; margin-top: 10px; }
+  .ring { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+  .step { border: 2px solid #02772e; background: #f0fdf4; border-radius: 16px; padding: 24px 28px; } .step small { font-size: 22px; font-weight: 700; color: #02772e; letter-spacing: .1em; }
+  .step b { display: block; font-size: 32px; margin: 4px 0; } .step span { font-size: 23px; color: #334155; }
+  .again { grid-column: 1 / -1; text-align: center; font-size: 26px; font-weight: 700; color: #02772e; }
+</style>
+<section class="slide" id="s1">
+  <div class="kicker">The problem</div>
+  <h1>Their FDE grows your bill.<br><em>Yours should grow your business.</em></h1>
+  <div class="two">
+    <div class="side vendor"><h2>A vendor’s FDE</h2><p class="sub">Paid by the platform. The platform bills on consumption.</p>
+      <ul><li><i>↑</i>More conversations</li><li><i>↑</i>More tokens and API calls</li><li><i>↑</i>More seats and add-ons</li></ul>
+      <div class="goal">Goal: go live, then expand usage.</div></div>
+    <div class="vs">vs</div>
+    <div class="side you"><h2>Your business</h2><p class="sub">Pays the bill. Lives with the system after go-live.</p>
+      <ul><li><i>↓</i>Same outcome, lower cost</li><li><i>↑</i>Revenue you can measure</li><li><i>✓</i>Nothing breaks as it grows</li></ul>
+      <div class="goal">Goal: ROI, proven and maintained.</div></div>
+  </div>
+  <div class="foot"><span><b>Promise Factory</b></span><span>An in-house FDE loop that works for the customer’s side of the table.</span></div>
+</section>
+<section class="slide" id="s2">
+  <div class="kicker">The answer</div>
+  <h1>One loop, <em>across every vendor.</em></h1>
+  <div class="flow">
+    <div class="stack"><div class="v"><b>Salesforce</b><span>CRM + agents · billed per conversation</span></div><div class="v"><b>OpenAI</b><span>Models and APIs · billed per token</span></div><div class="v"><b>Notion</b><span>Docs and AI · billed per seat</span></div></div>
+    <div class="arrow">→</div>
+    <div class="norm"><small>ONE YARDSTICK</small><b>Cost and revenue<br>per outcome</b></div>
+    <div class="arrow">→</div>
+    <div class="ring">
+      <div class="step"><small>1 · MEASURE</small><b>What it really costs</b><span>Every AI workflow, per outcome</span></div>
+      <div class="step"><small>2 · OPTIMIZE</small><b>Same outcome, cheaper</b><span>Rejected if results drop</span></div>
+      <div class="step"><small>3 · EXTEND</small><b>Features that sell</b><span>Ranked by revenue, judged on live data</span></div>
+      <div class="step"><small>4 · MAINTAIN</small><b>Promises kept</b><span>Every change verified, drift detected</span></div>
+      <div class="again">↻ Runs continuously. No vendor engineer on site.</div>
+    </div>
+  </div>
+  <div class="foot"><span><b>Promise Factory</b></span><span>Non-engineers run it. Verification and measured data decide, not an AI.</span></div>
+</section>
