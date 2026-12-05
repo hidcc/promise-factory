@@ -19,15 +19,19 @@
 `PF_ACCESS_*` を外して `PF_DEV_USER` を足し、`./scripts/restart-rust.sh`。
 `factory/` 以下の Node 版は最初の試作で、下の説明はその版のもの。
 
-## 理想の構成へ (ideal の枝、2026-12-05)
+## 今の構成 (本番、2026-12-05)
 
-| 部品 | できたこと | まだのこと |
+図と技術的な詳細は、公開先の `/stack` (元は `docs/stack/`)。
+
+| 部品 | 中身 | まだのこと |
 |---|---|---|
-| 関所 | `gate/` に切り出し、本体 (native) と Workers (WASM) で同じ Rust のコードを使う。WASM も Lean の表 2,400 件と全件一致 (`node gate/test-wasm.mjs`) | — |
-| 入口 | `edge/`: Workers + Hono。`POST /gate/advance` と `/gate/change` が WASM の関所で判定する。`wrangler dev` で確認済み | Cloudflare への配備、画面と API の本体を Workers に移すこと |
-| 変更の出口 | 確定のたびに `data/projects/<id>/repo` の git に「枝 `change/<番号>` → main へ合流 → 版の札」を残す。origin があれば push する | 顧客の GitHub に Pull Request を開くこと |
+| 入口 | `edge/`: Workers + Hono。Access の後ろ・Tunnel の前で、変更への操作を関所の WASM で事前に判定し、通らないものは本体に届く前に断る | 画面と API の本体を Workers に移すこと |
+| 関所 | `gate/` (pf-gate)。本体 (native) と Workers (WASM) で同じ Rust のコード。WASM も Lean の表 2,400 件と全件一致 (`node gate/test-wasm.mjs`) | Aeneas で実装そのものを証明すること |
+| AI の係 | OpenAI の API (`/v1/responses`、既定は `gpt-6.2-sol`)。`OPENAI_API_KEY` が無ければ Claude CLI。`PF_OPENAI_MODEL`・`PF_OPENAI_EFFORT` で変更。改修係の道具は作業フォルダの中だけの 3 つ (一覧・読む・書く) | 係ごとの費用の記録 |
+| 隔離環境 | `PF_SANDBOX=docker`: 未確定のコード (見本・検証用) は、読み取り専用・権限なし・メモリ上限つきの Docker で動かす | 外向きの通信の遮断 (ネットワークはホストと共有) |
+| 変更の出口 | 確定のたびに 枝 `change/<番号>` → Pull Request → main へ合流 → 版の札。`PF_DEMO_REPO` の先に push する | デモ以外のプロジェクトの出口の設定 |
 | 試験用の本体 | `./scripts/test-instance.sh` (14300 番、DB は pf_test)。公開中のものに触れずに試せる | — |
-| 隔離環境・Claude API・管理された DB・Aeneas・SSO | — | 未着手 (費用・鍵・アカウントの判断が要る) |
+| 管理された DB・SSO・Slack / Teams | — | 未着手 |
 
 ## 動かす
 

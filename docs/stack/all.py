@@ -16,14 +16,14 @@ B = tbl(['今日入れたもの', '状態', '技術的な詳細'], [
  ['関所を 1 つのコードに', '本番', '<code>gate/</code> (pf-gate)。本体は native、Workers は wasm32 で、同じ Rust の関数を使う。WASM も Lean の表 2,400 遷移・30 権限・28 範囲判定と全件一致 (<code>node gate/test-wasm.mjs</code>)'],
  ['変更ごとの隔離環境', '本番 (Docker)', '未確定のコード (作業中の見本と検証用) は <code>docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges --memory 256m --pids-limit 128 --user 1000:1000</code> で起動し、作業フォルダは読み取り専用で渡す。ネットワークはホストと共有のままで、外向きの通信は止めていない。確定版は直接起動'],
  ['変更 1 件 = Pull Request 1 本', '本番 (デモのプロジェクト)', '確定のたびに <code>change/&lt;番号&gt;</code> の枝を作り、顧客役のリポジトリへ push して PR を開き、main へ合流して版の札を付ける。コミット文に頼んだ人・確定した人・変えた約束・検証結果を入れる'],
- ['AI の係を API で', '実装済み・未確認', '<code>OPENAI_API_KEY</code> があると OpenAI の API に切り替わる。改修係の道具は、作業フォルダの中だけを読み書きできる 3 つ (一覧・読む・書く) を本体が用意する。キーが無い間は Claude CLI のまま。実際の API での動作は未確認'],
+ ['AI の係を API で', '本番', 'OpenAI の API (<code>/v1/responses</code>、既定は <code>gpt-6.2-sol</code>、<code>PF_OPENAI_MODEL</code> と <code>PF_OPENAI_EFFORT</code> で変更)。改修係の道具は、作業フォルダの中だけを読み書きできる 3 つ (一覧・読む・書く) を本体が用意し、続きは <code>previous_response_id</code> でつなぐ。<code>OPENAI_API_KEY</code> が無ければ Claude CLI に戻る。読み込み 41 秒・計画 7〜14 秒・改修 17〜18 秒 (試験用の本体で実測)'],
  ['工程 3 段・画面・証明の型・自動検査', '本番', '「頼む → AI が直して確かめる → 確定」。証明は 3 つの型。push のたびに 証明 → 表の差分なし → Rust → WASM の一致を検査'],
  ['まだのこと', '—', '画面と API の本体・DB は Linux PC のまま / 隔離環境の外向き通信の遮断 / Aeneas による実装の証明 / SSO / Slack・Teams'],
 ])
 C = tbl(['部品', '今', '理想', '理由と条件'], [
  ['動かす場所', 'Linux PC 1 台', '変更ごとの隔離環境 (Cloudflare Containers など)。機密の強い会社は自社内の実行機', 'AI が直すコードと確認例の実行を、変更 1 件ごとに使い捨ての環境へ。PC が止まっても止まらない'],
  ['画面と API', 'axum', 'Workers + Hono。関所は今の Rust を WASM にして載せる', '関所の定義を 1 つに保ったまま入口を端に置ける。関所は純粋関数なので WASM 化の障害は小さい (未検証)'],
- ['AI の係', 'Claude CLI を子プロセスで', 'Claude API。係ごとに使える道具と見える情報を API 側で絞る', 'CLI の設定の混入をなくし、係ごとの記録 (入力・出力・時間・費用) を取りやすくする'],
+ ['AI の係', 'OpenAI の API を本体から直接呼ぶ。道具は 3 つ', '係ごとに入力・出力・時間・費用を記録し、係ごとにモデルを選ぶ。待ち行列を通して並べて動かす', '費用の見える化と、複数の変更を同時に進めるため'],
  ['記録', 'docker の PostgreSQL', '管理された PostgreSQL (Workers からは Hyperdrive)。会社ごとに分離。証拠のファイルは R2', '会社をまたいで見えないことを DB の側で保証する'],
  ['変更の出口', 'フォルダの写しを入れ替える', '顧客の GitHub に変更 1 件 = Pull Request 1 本', '確定の記録がそのまま開発側の履歴になる。顧客の既存のテストも一緒に走らせる'],
  ['証明', 'Lean の模型 + 表の全件一致', 'Aeneas で Rust の関所を Lean に機械抽出し、実装そのものを証明', '「模型と実装が同じか」をテストではなく証明にする。Aeneas が扱えるのは Rust の一部で、今のコードがそのまま通るかは未検証'],
