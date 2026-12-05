@@ -2,6 +2,8 @@
 
 開発担当 (FDE) が残した文書を読み込むと、その会社専用の「安全に直せる土台」ができます。現場の非エンジニアは、その土台の上で、ふだんの言葉で社内ソフトを直せます。
 
+動いているデモ: https://promise-7aec80b5.hidenori-lab.com/ (ログインなしで、ゲストとして入れます)
+
 企画と要件は [docs/promise-factory.md](docs/promise-factory.md) にあります。
 
 ## 現在の構成 (2026-12-05 午後、Rust 版)
