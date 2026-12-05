@@ -127,14 +127,24 @@ impl Llm {
         let r: Result<String> = (|| match name {
             "list_files" => { let mut v = Vec::new(); Self::list_files(cwd, cwd, &mut v); v.sort(); Ok(v.join("\n")) }
             "read_file" => Ok(std::fs::read_to_string(Self::inside(cwd, path)?)?),
-            "write_file" => {
+            "write_file" | "edit_file" => {
                 if let Ok(Some(allowed)) = WRITABLE.try_with(|w| w.clone()) {
                     if !allowed.iter().any(|a| norm(a) == norm(path)) {
                         crate::live::here("fail", &format!("担当ではないファイルは書けません: {path}"));
                         bail!("このファイルはあなたの担当ではないので書けません: {path}。担当のファイルだけを直してください");
                     }
                 }
-                let p = Self::inside(cwd, path)?; if let Some(d) = p.parent() { std::fs::create_dir_all(d)?; } std::fs::write(&p, args["content"].as_str().unwrap_or(""))?; Ok(format!("{path} を書きました"))
+                let p = Self::inside(cwd, path)?;
+                if name == "edit_file" {
+                    let (old, new) = (args["old"].as_str().unwrap_or(""), args["new"].as_str().unwrap_or(""));
+                    let text = std::fs::read_to_string(&p)?;
+                    let n = if old.is_empty() { 0 } else { text.matches(old).count() };
+                    if n != 1 {
+                        bail!("old がファイルの中に {n} か所あります。ちょうど 1 か所になるよう、前後の行を含めて指定し直してください");
+                    }
+                    std::fs::write(&p, text.replacen(old, new, 1))?;
+                    return Ok(format!("{path} の 1 か所を置き換えました"));
+                } if let Some(d) = p.parent() { std::fs::create_dir_all(d)?; } std::fs::write(&p, args["content"].as_str().unwrap_or(""))?; Ok(format!("{path} を書きました"))
             }
             _ => bail!("知らない道具です: {name}"),
         })();
@@ -148,7 +158,8 @@ impl Llm {
         let tool_defs = serde_json::json!([
             { "type": "function", "name": "list_files", "description": "作業フォルダの中のファイルの一覧", "parameters": { "type": "object", "properties": {} } },
             { "type": "function", "name": "read_file", "description": "作業フォルダの中のファイルを読む", "parameters": { "type": "object", "properties": { "path": { "type": "string" } }, "required": ["path"] } },
-            { "type": "function", "name": "write_file", "description": "作業フォルダの中のファイルを、渡した中身で丸ごと書き換える", "parameters": { "type": "object", "properties": { "path": { "type": "string" }, "content": { "type": "string" } }, "required": ["path", "content"] } }
+            { "type": "function", "name": "edit_file", "description": "作業フォルダの中のファイルの一部だけを置き換える。old はファイルの中にちょうど 1 か所だけある文字列、new はその置き換え。今あるファイルを直すときは、必ずこれを使う (丸ごと書き直さない)", "parameters": { "type": "object", "properties": { "path": { "type": "string" }, "old": { "type": "string" }, "new": { "type": "string" } }, "required": ["path", "old", "new"] } },
+            { "type": "function", "name": "write_file", "description": "新しいファイルを作る。今あるファイルは edit_file で直す (小さなファイルを丸ごと書き直すときだけ使ってよい)", "parameters": { "type": "object", "properties": { "path": { "type": "string" }, "content": { "type": "string" } }, "required": ["path", "content"] } }
         ]);
         let effort = std::env::var("PF_OPENAI_EFFORT").unwrap_or_default();
         let mut input = serde_json::json!([{ "role": "user", "content": prompt }]);
@@ -186,7 +197,8 @@ impl Llm {
                 crate::live::here("tool", &match c["name"].as_str().unwrap_or("") {
                     "list_files" => "作業フォルダのファイルの一覧を見ています".to_string(),
                     "read_file" => format!("読んでいます: {path}"),
-                    "write_file" => format!("書き換えています: {path}"),
+                    "write_file" => format!("書いています: {path}"),
+                    "edit_file" => format!("一部を直しています: {path}"),
                     other => format!("道具: {other}"),
                 });
                 let out = Self::run_tool(&dir, c["name"].as_str().unwrap_or(""), &args);
