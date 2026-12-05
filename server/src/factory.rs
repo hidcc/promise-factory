@@ -1,0 +1,539 @@
+//! 流れを進める側。係に必要な情報だけを詰めて渡し、返ってきたものを関所に通して次へ進める。
+
+use crate::agents::{self, Agent, Builder, BuilderBrief, Explainer, ExplainerBrief, Llm, Planner, PlannerBrief, Reader, ReaderBrief};
+use crate::lifecycle::{self, Event, Life, Role, Status};
+use crate::runner::{self, Case, PromiseResult};
+use crate::store::{self, Ch, Project};
+use anyhow::{anyhow, bail, Result};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use sqlx::PgPool;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use tokio::process::Child;
+
+pub struct Job {
+    pub label: String,
+    pub step: String,
+    pub started: Instant,
+}
+
+pub struct App {
+    pub db: PgPool,
+    pub llm: Llm,
+    pub root: PathBuf,
+    pub data: PathBuf,
+    pub procs: Mutex<HashMap<u16, Child>>,
+    pub jobs: Mutex<HashMap<String, Job>>,
+    pub dev_user: Option<String>,
+    pub access: Option<crate::access::Access>,
+    pub admins: Vec<String>,
+}
+
+pub type Shared = Arc<App>;
+
+pub fn now() -> String {
+    let jst = chrono::FixedOffset::east_opt(9 * 3600).unwrap();
+    chrono::Utc::now().with_timezone(&jst).format("%Y/%m/%d %H:%M:%S").to_string()
+}
+fn norm(s: &str) -> String {
+    s.split_whitespace().collect()
+}
+fn cases_of(v: &Value) -> Vec<Case> {
+    serde_json::from_value(v.clone()).unwrap_or_default()
+}
+fn s<'a>(v: &'a Value, k: &str) -> &'a str {
+    v[k].as_str().unwrap_or("")
+}
+
+impl App {
+    pub fn dir(&self, pid: &str) -> PathBuf {
+        self.data.join("projects").join(pid)
+    }
+    pub fn app_dir(&self, pid: &str) -> PathBuf {
+        self.dir(pid).join("app")
+    }
+    pub fn ws_dir(&self, pid: &str, cid: &str) -> PathBuf {
+        self.dir(pid).join("workspaces").join(cid).join("app")
+    }
+
+    pub fn job_step(&self, pid: &str, step: &str) {
+        if let Some(j) = self.jobs.lock().unwrap().get_mut(pid) {
+            j.step = step.to_string();
+        }
+    }
+
+    async fn log(&self, pid: &str, actor: &str, kind: &str, body: &str) {
+        let _ = store::event_add(&self.db, pid, &now(), actor, kind, body).await;
+    }
+
+    /// 係に頼み、その実行を記録する
+    async fn ask<A: Agent>(&self, pid: &str, agent: &A, brief: &A::Brief) -> Result<A::Report> {
+        let started = Instant::now();
+        let out = agents::dispatch(&self.llm, agent, brief).await;
+        let (model, note) = match &out {
+            Ok((_, a)) => (a.model.clone(), String::new()),
+            Err(e) => (String::new(), e.to_string()),
+        };
+        let _ = store::run_add(&self.db, pid, &now(), A::CARD.role, A::CARD.name, &model, started.elapsed().as_secs(), out.is_ok(), &note).await;
+        out.map(|(r, _)| r)
+    }
+
+    // ---------- アプリの起動と停止 ----------
+    pub async fn start_app(&self, dir: &Path, port: u16, cmd: &str) -> Result<()> {
+        self.stop_app(port).await;
+        let log = std::fs::File::create(dir.join(".start.log"))?;
+        let mut child = tokio::process::Command::new("sh").arg("-c").arg(format!("exec {cmd}")).current_dir(dir).env("PORT", port.to_string())
+            .stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(log).kill_on_drop(true).spawn()?;
+        let client = reqwest::Client::new();
+        for _ in 0..80 {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            if child.try_wait()?.is_some() {
+                let why = std::fs::read_to_string(dir.join(".start.log")).unwrap_or_default();
+                bail!("アプリが起動できませんでした: {}", why.lines().filter(|l| !l.trim().is_empty()).take(3).collect::<Vec<_>>().join(" / "));
+            }
+            if client.get(format!("http://127.0.0.1:{port}/")).timeout(Duration::from_millis(500)).send().await.is_ok() {
+                self.procs.lock().unwrap().insert(port, child);
+                return Ok(());
+            }
+        }
+        let _ = child.kill().await;
+        bail!("アプリが時間内に起動しませんでした")
+    }
+    pub async fn stop_app(&self, port: u16) {
+        let child = self.procs.lock().unwrap().remove(&port);
+        if let Some(mut c) = child {
+            let _ = c.kill().await;
+        }
+    }
+
+    /// 実行係: 見本とは別に立てたアプリで確認例を実行する
+    async fn verify_dir(&self, p: &Project, dir: &Path, list: &[(String, Vec<Case>)]) -> Vec<PromiseResult> {
+        let port = p.port_base + 3;
+        let out = match self.start_app(dir, port, &p.start_cmd).await {
+            Ok(()) => runner::run_promises(&format!("http://127.0.0.1:{port}"), list).await,
+            Err(e) => list.iter().map(|(id, _)| PromiseResult { id: id.clone(), ok: false, ran: 0, cases: vec![], error: Some(e.to_string()) }).collect(),
+        };
+        self.stop_app(port).await;
+        out
+    }
+
+    // ================= 1. 文書を読み込む =================
+    pub async fn ingest(&self, pid: &str) -> Result<()> {
+        let mut p = store::project_get(&self.db, pid).await?.ok_or(anyhow!("プロジェクトがありません"))?;
+        self.job_step(pid, "読み込み係が文書から約束を取り出しています");
+        let started = Instant::now();
+        let ex = self.ask(pid, &Reader, &ReaderBrief { doc_name: p.doc_name.clone(), doc_text: p.doc_text.clone() }).await?;
+        // 照合係: 根拠の一文が本当に文書にあるか
+        let flat = norm(&p.doc_text);
+        let mut candidates = Vec::new();
+        for d in &ex.promises {
+            let mut problems: Vec<String> = Vec::new();
+            let quote = s(&d.source, "quote");
+            if quote.is_empty() || !flat.contains(&norm(quote)) {
+                problems.push("根拠の一文が文書に見つかりません".into());
+            }
+            for k in &d.cases {
+                if let Some(bad) = runner::check_case_shape(k) {
+                    problems.push(format!("確認例の形が正しくありません: {bad}"));
+                }
+            }
+            if d.cases.is_empty() {
+                problems.push("確認例がありません".into());
+            }
+            let mut policy = json!({ "change": "要確認", "range": null, "fix": "要確認", "quote": "" });
+            if let Some(o) = d.policy.as_object() {
+                for (k, v) in o {
+                    policy[k] = v.clone();
+                }
+            }
+            let pq = s(&policy, "quote").to_string();
+            if !pq.is_empty() && !flat.contains(&norm(&pq)) {
+                policy = json!({ "change": "要確認", "range": null, "fix": "要確認", "quote": "", "note": "変えてよい範囲の根拠が文書に見つからなかったため、要確認にしました" });
+            }
+            candidates.push(json!({ "id": d.id, "title": d.title, "statement": d.statement, "category": d.category, "source": d.source, "cases": d.cases, "policy": policy, "problems": problems }));
+        }
+        let mut general = json!({ "addApprovalStage": "要確認", "quote": "" });
+        let gq = s(&ex.general, "quote");
+        if !gq.is_empty() && flat.contains(&norm(gq)) {
+            general = ex.general.clone();
+        }
+        self.job_step(pid, "実行係が確認例を今のアプリで実行しています");
+        let runnable: Vec<(String, Vec<Case>)> = candidates.iter().filter(|c| c["problems"].as_array().map(|a| a.is_empty()).unwrap_or(true)).map(|c| (s(c, "id").to_string(), cases_of(&c["cases"]))).collect();
+        let results = self.verify_dir(&p, &self.app_dir(pid), &runnable).await;
+        for c in candidates.iter_mut() {
+            let id = s(c, "id").to_string();
+            c["result"] = results.iter().find(|r| r.id == id).map(|r| json!(r)).unwrap_or(Value::Null);
+        }
+        p.ingest = Some(json!({ "status": "確認待ち", "app": ex.app, "candidates": candidates, "general": general, "seconds": started.elapsed().as_secs() }));
+        store::project_put(&self.db, &p).await?;
+        self.log(pid, "読み込み係", "読み込み", &format!("文書「{}」から {} 個の約束を取り出しました", p.doc_name, candidates.len())).await;
+        Ok(())
+    }
+
+    pub async fn accept(&self, pid: &str, by: &str) -> Result<()> {
+        let mut p = store::project_get(&self.db, pid).await?.ok_or(anyhow!("プロジェクトがありません"))?;
+        let ing = p.ingest.clone().filter(|i| s(i, "status") == "確認待ち").ok_or(anyhow!("確認待ちの読み込み結果がありません"))?;
+        let empty = vec![];
+        let all = ing["candidates"].as_array().unwrap_or(&empty);
+        let mut gaps = Vec::new();
+        let mut n = 0;
+        for c in all.iter().filter(|c| c["problems"].as_array().map(|a| a.is_empty()).unwrap_or(true)) {
+            let ok = c["result"]["ok"].as_bool().unwrap_or(false);
+            if !ok {
+                gaps.push(s(c, "id").to_string());
+            }
+            n += 1;
+            store::promise_put(&self.db, pid, &json!({ "id": c["id"], "title": c["title"], "statement": c["statement"], "category": c["category"], "source": c["source"], "cases": c["cases"], "policy": c["policy"], "version": 1, "status": if ok { "守られている" } else { "未達" }, "history": [] })).await?;
+        }
+        p.version = 1;
+        p.general = ing["general"].clone();
+        p.accepted_by = Some(by.to_string());
+        p.accepted_at = Some(now());
+        let mut done = ing.clone();
+        done["status"] = json!("登録済み");
+        p.ingest = Some(done);
+        store::project_put(&self.db, &p).await?;
+        let mut text = format!("文書から取り出した {n} 個の約束を認めました。");
+        if !gaps.is_empty() {
+            text.push_str(&format!(" このうち {} は、文書に書いてあるのに今のアプリが守っていません (未達)。", gaps.join("・")));
+        }
+        if all.len() > n {
+            text.push_str(&format!(" 根拠や確認例に問題のあった {} 個は登録していません。", all.len() - n));
+        }
+        self.log(pid, by, "約束の登録", &text).await;
+        self.export(pid).await
+    }
+
+    // ================= 2. 変更の計画 =================
+    /// 関所: 現場で確定できるかを、約束ごとの範囲と照らして決める。AI は関わらない
+    fn judge(general: &Value, promises: &[Value], plan: &Value) -> Vec<String> {
+        let mut reasons = Vec::new();
+        let empty = vec![];
+        for t in plan["targets"].as_array().unwrap_or(&empty) {
+            let cur = promises.iter().find(|p| p["id"] == t["id"]);
+            let action = s(t, "action");
+            match cur {
+                None => {
+                    if s(general, "addApprovalStage") != "現場" || s(plan, "kind") != "承認段階の追加" {
+                        reasons.push(format!("新しい決まり「{}」を足すことは、現場の判断だけではできません", s(t, "title")));
+                    }
+                }
+                Some(c) if action == "実装" => {
+                    if s(&c["policy"], "fix") != "現場" {
+                        reasons.push(format!("{}「{}」を直す修正は、現場の判断だけではできません", s(c, "id"), s(c, "title")));
+                    }
+                }
+                Some(c) => {
+                    let field = s(&c["policy"], "change") == "現場";
+                    let range = match (c["policy"]["range"]["min"].as_u64(), c["policy"]["range"]["max"].as_u64()) {
+                        (Some(lo), Some(hi)) => Some((lo, hi)),
+                        _ => None,
+                    };
+                    let value = t["newValue"].as_f64().filter(|v| *v >= 0.0 && v.fract() == 0.0).map(|v| v as u64);
+                    if !lifecycle::gate_change(field, range, value) {
+                        if !field {
+                            reasons.push(format!("{}「{}」は、現場の判断だけでは変えられません", s(c, "id"), s(c, "title")));
+                        } else if let Some((lo, hi)) = range {
+                            reasons.push(format!("{}「{}」を現場で変えられるのは {lo}〜{hi} の範囲です (依頼は {})", s(c, "id"), s(c, "title"), value.map(|v| v.to_string()).unwrap_or_else(|| "数値が読み取れません".into())));
+                        }
+                    }
+                }
+            }
+        }
+        reasons
+    }
+
+    pub async fn plan(&self, pid: &str, cid: &str) -> Result<()> {
+        let p = store::project_get(&self.db, pid).await?.ok_or(anyhow!("プロジェクトがありません"))?;
+        let mut ch = store::change_get(&self.db, pid, cid).await?.ok_or(anyhow!("変更がありません"))?;
+        let promises = store::promises_list(&self.db, pid).await?;
+        // 計画係に渡すのは、約束の文と確認例、API の節だけ
+        let api_note = p.doc_text.split("\n## ").find(|part| part.lines().next().map(|h| h.contains("API")).unwrap_or(false)).map(|x| format!("## {x}")).unwrap_or_else(|| p.doc_text.clone());
+        let brief = PlannerBrief { request: ch.request.clone(), api_note, promises: promises.iter().map(|x| json!({ "id": x["id"], "title": x["title"], "statement": x["statement"], "status": x["status"], "cases": x["cases"] })).collect() };
+        let draft = self.ask(pid, &Planner, &brief).await?;
+        let mut targets = Vec::new();
+        let mut next = promises.len();
+        for t in &draft.targets {
+            let cur = promises.iter().find(|x| s(x, "id") == t.id);
+            for k in &t.cases {
+                if let Some(bad) = runner::check_case_shape(k) {
+                    bail!("計画の確認例の形が正しくありません: {bad}");
+                }
+            }
+            if t.cases.is_empty() {
+                bail!("計画に確認例がありません");
+            }
+            let keep = t.action == "実装" && cur.is_some();
+            let id = match cur {
+                Some(c) => s(c, "id").to_string(),
+                None => {
+                    next += 1;
+                    format!("P{next:02}")
+                }
+            };
+            targets.push(json!({
+                "id": id, "isNew": cur.is_none(), "action": if cur.is_none() { "追加" } else { t.action.as_str() },
+                "title": if t.title.is_empty() { cur.map(|c| s(c, "title")).unwrap_or("") } else { &t.title },
+                "statement": if keep { cur.unwrap()["statement"].clone() } else { json!(t.statement) },
+                "newValue": t.new_value, "cases": if keep { cur.unwrap()["cases"].clone() } else { json!(t.cases) }, "reason": t.reason,
+                "before": cur.map(|c| json!({ "statement": c["statement"], "cases": c["cases"] })),
+            }));
+        }
+        let plan = json!({ "understanding": draft.understanding, "kind": draft.kind, "impact": draft.impact, "question": draft.question, "targets": targets });
+        let has_targets = !targets.is_empty();
+        let reasons = if has_targets { Self::judge(&p.general, &promises, &plan) } else { vec![] };
+        ch.data["plan"] = plan;
+        ch.life = lifecycle::step(ch.life, Event::PlanReady(has_targets, reasons.is_empty())).ok_or(anyhow!("計画を受け取れる状態ではありません"))?;
+        match ch.life.status {
+            Status::NeedsInfo => ch.data["note"] = json!(if draft.question.is_empty() { "依頼からどの約束を変えるか読み取れませんでした。言い方を変えてもう一度お願いします。".to_string() } else { draft.question.clone() }),
+            Status::Escalated => {
+                ch.data["escalation"] = json!(reasons);
+                self.log(pid, "関所", "管理者へ引き継ぎ", &format!("{}「{}」は現場では確定できないため、管理者の判断待ちにしました。{}", ch.id, ch.request, reasons.join(" / "))).await;
+            }
+            _ => {}
+        }
+        store::change_put(&self.db, &ch).await?;
+        Ok(())
+    }
+
+    // ================= 3. 改修と検証 =================
+    fn hash_dir(dir: &Path) -> String {
+        fn walk(d: &Path, h: &mut Sha256) {
+            let Ok(rd) = std::fs::read_dir(d) else { return };
+            let mut entries: Vec<_> = rd.flatten().map(|e| e.path()).collect();
+            entries.sort();
+            for p in entries {
+                if p.is_dir() {
+                    walk(&p, h);
+                } else if p.file_name().map(|n| n != ".start.log").unwrap_or(true) {
+                    h.update(p.to_string_lossy().as_bytes());
+                    h.update(std::fs::read(&p).unwrap_or_default());
+                }
+            }
+        }
+        let mut h = Sha256::new();
+        walk(dir, &mut h);
+        format!("{:x}", h.finalize())
+    }
+
+    fn copy_dir(from: &Path, to: &Path) -> Result<()> {
+        std::fs::create_dir_all(to)?;
+        for e in std::fs::read_dir(from)? {
+            let e = e?;
+            let name = e.file_name();
+            if [".git", "target", ".start.log"].iter().any(|x| name == *x) {
+                continue;
+            }
+            if e.file_type()?.is_dir() {
+                Self::copy_dir(&e.path(), &to.join(&name))?;
+            } else {
+                std::fs::copy(e.path(), to.join(&name))?;
+            }
+        }
+        Ok(())
+    }
+
+    async fn run_builder(&self, pid: &str, ch: &mut Ch, failures: Option<String>) -> Result<()> {
+        let promises = store::promises_list(&self.db, pid).await?;
+        let empty = vec![];
+        let targets = ch.data["plan"]["targets"].as_array().unwrap_or(&empty).clone();
+        let ids: Vec<&str> = targets.iter().map(|t| s(t, "id")).collect();
+        let guard = Self::hash_dir(&self.app_dir(pid)) + &Self::hash_dir(&self.dir(pid).join("notebook"));
+        self.job_step(pid, if failures.is_some() { "改修係が不具合を直しています" } else { "改修係がコードを直しています" });
+        // 改修係に渡すのは、作業フォルダ・認められた計画・守り続ける約束の文だけ
+        let brief = BuilderBrief {
+            request: ch.request.clone(),
+            targets: targets.iter().map(|t| json!({ "id": t["id"], "action": t["action"], "statement": t["statement"], "cases": t["cases"] })).collect(),
+            keep: promises.iter().filter(|p| !ids.contains(&s(p, "id"))).map(|p| format!("{} {}", s(p, "id"), s(p, "statement"))).collect(),
+            failures: failures.clone(),
+            workdir: self.ws_dir(pid, &ch.id),
+        };
+        let text = self.ask(pid, &Builder, &brief).await?;
+        if guard != Self::hash_dir(&self.app_dir(pid)) + &Self::hash_dir(&self.dir(pid).join("notebook")) {
+            bail!("作業フォルダの外が書き換えられたため、止めました");
+        }
+        let mut notes = ch.data["builderNotes"].as_array().cloned().unwrap_or_default();
+        notes.push(json!({ "at": now(), "text": text, "repair": failures.is_some() }));
+        ch.data["builderNotes"] = json!(notes);
+        Ok(())
+    }
+
+    /// 変えた約束と、変えていない約束を全部実行する。全部合格なら true
+    async fn run_verify(&self, pid: &str, ch: &mut Ch) -> Result<bool> {
+        let p = store::project_get(&self.db, pid).await?.ok_or(anyhow!("プロジェクトがありません"))?;
+        let promises = store::promises_list(&self.db, pid).await?;
+        self.job_step(pid, "実行係がすべての確認例を実行しています");
+        let empty = vec![];
+        let targets = ch.data["plan"]["targets"].as_array().unwrap_or(&empty).clone();
+        let mut list: Vec<(String, String, &'static str, Vec<Case>)> = promises.iter()
+            .filter(|x| s(x, "status") == "守られている" && !targets.iter().any(|t| t["id"] == x["id"]))
+            .map(|x| (s(x, "id").to_string(), s(x, "title").to_string(), "変えていない約束", cases_of(&x["cases"]))).collect();
+        for t in &targets {
+            list.push((s(t, "id").to_string(), s(t, "title").to_string(), if t["isNew"].as_bool().unwrap_or(false) { "新しい約束" } else { "変えた約束" }, cases_of(&t["cases"])));
+        }
+        list.sort_by(|a, b| a.0.cmp(&b.0));
+        let ws = self.ws_dir(pid, &ch.id);
+        let results = self.verify_dir(&p, &ws, &list.iter().map(|x| (x.0.clone(), x.3.clone())).collect::<Vec<_>>()).await;
+        let all_ok = !results.is_empty() && results.iter().all(|r| r.ok);
+        ch.data["results"] = json!(list.iter().zip(results.iter()).map(|(l, r)| { let mut v = json!(r); v["title"] = json!(l.1); v["role"] = json!(l.2); v }).collect::<Vec<_>>());
+        ch.data["verifiedAt"] = json!(now());
+        let out = tokio::process::Command::new("diff").arg("-ruN").arg("-x").arg(".start.log").arg(self.app_dir(pid)).arg(&ws).output().await;
+        ch.data["diff"] = json!(out.map(|o| String::from_utf8_lossy(&o.stdout).replace(&*self.app_dir(pid).to_string_lossy(), "確定版").replace(&*ws.to_string_lossy(), "作業中")).unwrap_or_default());
+        ch.data["explanation"] = Value::Null;
+        if !all_ok {
+            let failures: Vec<Value> = list.iter().zip(results.iter()).filter(|(_, r)| !r.ok).map(|(l, r)| json!({ "約束": promises.iter().find(|x| s(x, "id") == l.0).map(|x| x["statement"].clone()).unwrap_or(json!(l.1)), "通らなかった確認例": r.cases.iter().filter(|c| !c.ok).map(|c| json!({ "確認例": c.label, "実際": c.steps.iter().flat_map(|s| s.problems.clone()).collect::<Vec<_>>() })).collect::<Vec<_>>() })).collect();
+            self.job_step(pid, "説明係が結果を言葉にしています");
+            if let Ok(text) = self.ask(pid, &Explainer, &ExplainerBrief { failures }).await {
+                ch.data["explanation"] = json!(text);
+            }
+        }
+        ch.data["preview"] = json!(self.start_app(&ws, p.port_base + 2, &p.start_cmd).await.is_ok());
+        Ok(all_ok)
+    }
+
+    fn failure_text(ch: &Ch) -> String {
+        let empty = vec![];
+        ch.data["results"].as_array().unwrap_or(&empty).iter().filter(|r| !r["ok"].as_bool().unwrap_or(false)).map(|r| {
+            let cases = r["cases"].as_array().unwrap_or(&empty).iter().filter(|c| !c["ok"].as_bool().unwrap_or(false)).map(|c| format!("  - {}: {}", s(c, "label"), c["steps"].as_array().unwrap_or(&empty).iter().flat_map(|st| st["problems"].as_array().cloned().unwrap_or_default()).map(|p| p.as_str().unwrap_or("").to_string()).collect::<Vec<_>>().join(" / "))).collect::<Vec<_>>().join("\n");
+            format!("{} {}:\n{cases}{}", s(r, "id"), s(r, "title"), r["error"].as_str().map(|e| format!("  - {e}")).unwrap_or_default())
+        }).collect::<Vec<_>>().join("\n")
+    }
+
+    /// 改修 (または直し) をして検証する。状態は building のまま呼ぶ
+    pub async fn build(&self, pid: &str, cid: &str, repair: bool, fresh: bool) -> Result<()> {
+        let mut ch = store::change_get(&self.db, pid, cid).await?.ok_or(anyhow!("変更がありません"))?;
+        if fresh {
+            let ws = self.dir(pid).join("workspaces").join(cid);
+            let _ = std::fs::remove_dir_all(&ws);
+            Self::copy_dir(&self.app_dir(pid), &ws.join("app"))?;
+        }
+        if fresh || repair {
+            let failures = if repair { Some(Self::failure_text(&ch)) } else { None };
+            self.run_builder(pid, &mut ch, failures).await?;
+        }
+        let pass = self.run_verify(pid, &mut ch).await?;
+        ch.life = lifecycle::step(ch.life, Event::Verified(pass)).ok_or(anyhow!("検証の結果を受け取れる状態ではありません"))?;
+        store::change_put(&self.db, &ch).await?;
+        Ok(())
+    }
+
+    // ================= 4. 確定 =================
+    pub async fn confirm(&self, pid: &str, cid: &str, by: &str) -> Result<()> {
+        let mut ch = store::change_get(&self.db, pid, cid).await?.ok_or(anyhow!("変更がありません"))?;
+        // 押された時点でもう一度、全部の確認例を実行する。画面の表示ではなく、この結果で決める
+        let pass = self.run_verify(pid, &mut ch).await?;
+        ch.life = lifecycle::step(ch.life, Event::Confirm(pass)).ok_or(anyhow!("確定できる状態ではありません"))?;
+        if ch.life.status != Status::Confirmed {
+            store::change_put(&self.db, &ch).await?;
+            self.log(pid, "関所", "確定を止めた", &format!("{} は確定の直前の検証で不合格になったため、反映を止めました", ch.id)).await;
+            return Ok(());
+        }
+        let mut p = store::project_get(&self.db, pid).await?.ok_or(anyhow!("プロジェクトがありません"))?;
+        let promises = store::promises_list(&self.db, pid).await?;
+        let (app, ws) = (self.app_dir(pid), self.ws_dir(pid, cid));
+        Self::copy_dir(&app, &self.dir(pid).join("releases").join(format!("v{}", p.version)).join("app"))?;
+        std::fs::remove_dir_all(&app)?;
+        Self::copy_dir(&ws, &app)?;
+        let empty = vec![];
+        let mut lines = Vec::new();
+        for t in ch.data["plan"]["targets"].as_array().unwrap_or(&empty) {
+            let next = match promises.iter().find(|x| x["id"] == t["id"]) {
+                Some(cur) => {
+                    let mut n = cur.clone();
+                    let mut hist = cur["history"].as_array().cloned().unwrap_or_default();
+                    hist.push(json!({ "version": cur["version"], "statement": cur["statement"], "cases": cur["cases"], "status": cur["status"], "until": now(), "changeId": ch.id }));
+                    lines.push(format!("{} ({})「{}」→「{}」", s(t, "id"), s(t, "action"), s(cur, "statement"), s(t, "statement")));
+                    n["history"] = json!(hist);
+                    n["title"] = t["title"].clone();
+                    n["statement"] = t["statement"].clone();
+                    n["cases"] = t["cases"].clone();
+                    n["version"] = json!(cur["version"].as_i64().unwrap_or(1) + 1);
+                    n["status"] = json!("守られている");
+                    n
+                }
+                None => {
+                    lines.push(format!("{} (追加)「{}」", s(t, "id"), s(t, "statement")));
+                    json!({ "id": t["id"], "title": t["title"], "statement": t["statement"], "category": "業務", "source": { "section": format!("変更依頼 {}", ch.id), "quote": ch.request, "by": ch.by_name }, "cases": t["cases"], "policy": { "change": "現場", "range": null, "fix": "現場", "quote": "" }, "version": 1, "status": "守られている", "history": [] })
+                }
+            };
+            store::promise_put(&self.db, pid, &next).await?;
+        }
+        p.version += 1;
+        store::project_put(&self.db, &p).await?;
+        ch.data["confirmedBy"] = json!(by);
+        ch.data["confirmedAt"] = json!(now());
+        ch.data["releasedVersion"] = json!(p.version);
+        ch.data["preview"] = json!(false);
+        store::change_put(&self.db, &ch).await?;
+        let total: u64 = ch.data["results"].as_array().unwrap_or(&empty).iter().map(|r| r["ran"].as_u64().unwrap_or(0)).sum();
+        self.log(pid, by, "確定", &format!("{}「{}」を確定しました。{}。検証: {} 個の約束、{total} 個の確認例がすべて合格。アプリは第 {} 版になりました。", ch.id, ch.request, lines.join(" / "), ch.data["results"].as_array().map(|a| a.len()).unwrap_or(0), p.version)).await;
+        self.stop_app(p.port_base + 2).await;
+        self.start_app(&app, p.port_base + 1, &p.start_cmd).await?;
+        let ev = self.dir(pid).join("notebook").join("evidence");
+        std::fs::create_dir_all(&ev)?;
+        std::fs::write(ev.join(format!("{}.json", ch.id)), serde_json::to_string_pretty(&json!({ "依頼": ch.request, "依頼した人": ch.by_name, "確定した人": by, "進み方": ch.life, "記録": ch.data }))?)?;
+        self.export(pid).await
+    }
+
+    /// デモ用: 作業中のコードにわざと不具合を混ぜる (承認済みでも編集できてしまうようにする)
+    pub fn inject_fault(&self, pid: &str, cid: &str) -> Result<()> {
+        let file = self.ws_dir(pid, cid).join("src").join("rules.js");
+        let src = std::fs::read_to_string(&file)?;
+        let mark = "if (expense.status === '承認済み') return";
+        if !src.contains(mark) {
+            bail!("不具合を混ぜる場所が見つかりませんでした");
+        }
+        std::fs::write(&file, src.replace(mark, "if (expense.status === '承認ずみ') return"))?;
+        Ok(())
+    }
+
+    /// 約束と記録をファイルにも書き出す (特定の AI やこのサーバーに依存しない形で会社に残す)
+    pub async fn export(&self, pid: &str) -> Result<()> {
+        let p = store::project_get(&self.db, pid).await?.ok_or(anyhow!("プロジェクトがありません"))?;
+        let promises = store::promises_list(&self.db, pid).await?;
+        let dir = self.dir(pid).join("notebook");
+        std::fs::create_dir_all(&dir)?;
+        std::fs::write(dir.join("promises.json"), serde_json::to_string_pretty(&json!({ "app": p.name, "docSource": p.doc_name, "version": p.version, "acceptedBy": p.accepted_by, "general": p.general, "promises": promises }))?)?;
+        let mut md = format!("# {} の約束 (Promise)\n\n第 {} 版 / もとの文書: {}\n\nこのファイルは PostgreSQL の正本から自動で書き出しています。\n", p.name, p.version, p.doc_name);
+        for x in &promises {
+            md.push_str(&format!("\n## {} {} (第 {} 版・{})\n\n{}\n\n根拠の一文: 「{}」\n\n確認例:\n", s(x, "id"), s(x, "title"), x["version"], s(x, "status"), s(x, "statement"), s(&x["source"], "quote")));
+            for k in cases_of(&x["cases"]) {
+                md.push_str(&format!("- {}\n", k.label));
+                for st in &k.steps {
+                    md.push_str(&format!("  - {}\n", runner::describe_step(st)));
+                }
+            }
+        }
+        std::fs::write(dir.join("promises.md"), md)?;
+        let mut log = String::from("# 判断・承認・改修の記録\n");
+        let mut events = store::events_list(&self.db, pid).await?;
+        events.reverse();
+        for e in events {
+            log.push_str(&format!("\n- {} [{}] {}: {}", s(&e, "at"), s(&e, "kind"), s(&e, "actor"), s(&e, "body")));
+        }
+        std::fs::write(dir.join("log.md"), log)?;
+        Ok(())
+    }
+
+    /// 人の操作で状態を進める。役割と今の状態の両方を、証明した規則で確かめる
+    pub fn advance(life: Life, role: Role, e: Event) -> Result<Life> {
+        if !lifecycle::may(role, e) {
+            bail!("この操作をする権限がありません");
+        }
+        lifecycle::step(life, e).ok_or(anyhow!("今の状態ではこの操作はできません"))
+    }
+
+    /// 処理が失敗したときに、変更を「失敗」にする
+    pub async fn fail_change(&self, pid: &str, cid: &str, why: &str) {
+        if let Ok(Some(mut ch)) = store::change_get(&self.db, pid, cid).await {
+            if let Some(next) = lifecycle::step(ch.life, Event::Error) {
+                ch.life = next;
+            }
+            ch.data["error"] = json!(why);
+            let _ = store::change_put(&self.db, &ch).await;
+        }
+    }
+}

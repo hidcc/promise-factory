@@ -2,3 +2,9 @@ node_modules/
 /workspaces/
 /releases/
 /app/
+
+/server/target/
+/server/.env
+/data/
+/proofs/.lake/
+/notebook/
