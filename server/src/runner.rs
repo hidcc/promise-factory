@@ -63,12 +63,21 @@ fn j(v: &Value) -> String {
 }
 
 /// 期待した内容が実際の応答に含まれるか。配列は「期待した要素をすべて含む」、空の配列は「空である」
+/// 配列の中に、期待する要素に当てはまるものがあるか。要素がオブジェクトなら、書かれた項目だけを比べる (部分一致)
+fn has(got: &[Value], want: &Value) -> bool {
+    got.iter().any(|g| {
+        let mut probs = Vec::new();
+        match_partial(want, g, "", &mut probs);
+        probs.is_empty()
+    })
+}
+
 fn match_partial(expected: &Value, actual: &Value, at: &str, out: &mut Vec<String>) {
     match expected {
         Value::Array(want) => match actual {
             Value::Array(got) => {
                 for x in want {
-                    if !got.contains(x) {
+                    if !has(got, x) {
                         out.push(format!("{at}: {} が入っていない (実際 {})", j(x), j(actual)));
                     }
                 }
@@ -98,7 +107,7 @@ fn match_absent(forbidden: &Value, actual: &Value, at: &str, out: &mut Vec<Strin
         Value::Array(bad) => {
             if let Value::Array(got) = actual {
                 for x in bad {
-                    if got.contains(x) {
+                    if has(got, x) {
                         out.push(format!("{at}: {} が入っている (入ってはいけない)", j(x)));
                     }
                 }
@@ -138,6 +147,27 @@ fn resolve_path(path: &str, saved: &HashMap<String, Value>) -> Result<String, St
     Ok(out)
 }
 
+/// 本文や期待値の中の {名前.項目} (${名前.項目} も可) を、前の手順で保存した値に置き換える。
+/// 文字列がそれだけなら、数字などの型を保ったまま入れる。保存していない名前はそのまま残す
+fn resolve_value(v: &Value, saved: &HashMap<String, Value>) -> Value {
+    match v {
+        Value::Array(a) => Value::Array(a.iter().map(|x| resolve_value(x, saved)).collect()),
+        Value::Object(o) => Value::Object(o.iter().map(|(k, x)| (k.clone(), resolve_value(x, saved))).collect()),
+        Value::String(text) => {
+            let key = text.strip_prefix('$').unwrap_or(text);
+            if let Some(inner) = key.strip_prefix('{').and_then(|x| x.strip_suffix('}')) {
+                if let Some((name, field)) = inner.split_once('.') {
+                    if let Some(found) = saved.get(name).and_then(|s| s.get(field)) {
+                        return found.clone();
+                    }
+                }
+            }
+            v.clone()
+        }
+        _ => v.clone(),
+    }
+}
+
 async fn run_case(client: &reqwest::Client, base: &str, case: &Case) -> CaseResult {
     let mut saved: HashMap<String, Value> = HashMap::new();
     let mut steps = Vec::new();
@@ -152,7 +182,7 @@ async fn run_case(client: &reqwest::Client, base: &str, case: &Case) -> CaseResu
                 let mut req = client.request(method, format!("{base}{path}"));
                 if step.method != "GET" {
                     if let Some(body) = &step.body {
-                        req = req.json(body);
+                        req = req.json(&resolve_value(body, &saved));
                     }
                 }
                 match req.send().await {
@@ -172,10 +202,10 @@ async fn run_case(client: &reqwest::Client, base: &str, case: &Case) -> CaseResu
                                     }
                                 }
                                 if let Some(b) = &exp.body {
-                                    match_partial(b, &body, "", &mut problems);
+                                    match_partial(&resolve_value(b, &saved), &body, "", &mut problems);
                                 }
                                 if let Some(b) = &exp.body_not {
-                                    match_absent(b, &body, "", &mut problems);
+                                    match_absent(&resolve_value(b, &saved), &body, "", &mut problems);
                                 }
                             }
                             None => {
@@ -354,6 +384,12 @@ mod tests {
         saved.insert("e".to_string(), json!({"id": 7}));
         assert_eq!(resolve_path("/api/expenses/{e.id}/approve", &saved).unwrap(), "/api/expenses/7/approve");
         assert!(resolve_path("/api/expenses/{x.id}", &saved).is_err());
+        let mut probs = Vec::new();
+        match_partial(&json!([{"id": 4, "approvals": []}]), &json!([{"id": 3, "approvals": []}, {"id": 4, "approvals": [], "amount": 1}]), "", &mut probs);
+        assert!(probs.is_empty(), "{probs:?}");
+        match_partial(&json!([{"id": 4, "approvals": ["上長"]}]), &json!([{"id": 4, "approvals": []}]), "", &mut probs);
+        assert_eq!(probs.len(), 1);
+        assert_eq!(resolve_value(&json!([{"id": "${e.id}", "other": "{e.id}", "keep": "{z.id}"}]), &saved), json!([{"id": 7, "other": 7, "keep": "{z.id}"}]));
         assert_eq!(yen(300001), "300,001円");
     }
 }
