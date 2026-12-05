@@ -51,7 +51,15 @@ async fn user_of(app: &App, h: &HeaderMap) -> Result<User, ApiErr> {
     let login = || ApiErr(StatusCode::UNAUTHORIZED, "ログインが必要です".into());
     let email = match (&app.access, &app.dev_user) {
         (Some(access), _) => {
-            let token = h.get("cf-access-jwt-assertion").and_then(|v| v.to_str().ok()).ok_or_else(login)?;
+            let token = match h.get("cf-access-jwt-assertion").and_then(|v| v.to_str().ok()) {
+                Some(t) => t,
+                None if is_owner(app, h) => {
+                    let email = app.admins.first().cloned().unwrap_or_else(|| "owner@local".into());
+                    return Ok(store::user_get(&app.db, &email).await?.unwrap_or(User { name: "owner".into(), email, role: "admin".into() }));
+                }
+                None if guest_open(app) => return Ok(User { email: GUEST.into(), name: "ゲスト".into(), role: "employee".into() }),
+                None => return Err(login()),
+            };
             access.verify(token).await.map_err(|e| ApiErr(StatusCode::UNAUTHORIZED, format!("ログインを確かめられませんでした: {e}")))?
         }
         (None, Some(dev)) => dev.clone(),
@@ -65,6 +73,35 @@ async fn user_of(app: &App, h: &HeaderMap) -> Result<User, ApiErr> {
     let u = User { name: email.split('@').next().unwrap_or(&email).to_string(), email, role: role.into() };
     store::user_put(&app.db, &u).await?;
     Ok(u)
+}
+
+const GUEST: &str = "guest@public";
+
+/// 期限つきの公開の最中か
+fn guest_open(app: &App) -> bool {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(u64::MAX);
+    app.guest_until.is_some_and(|until| now < until)
+}
+
+fn is_owner(app: &App, h: &HeaderMap) -> bool {
+    match (&app.owner_key, h.get("x-pf-key").and_then(|v| v.to_str().ok())) {
+        (Some(key), Some(sent)) => key.len() >= 24 && key.len() == sent.len() && key.bytes().zip(sent.bytes()).fold(0u8, |a, (x, y)| a | (x ^ y)) == 0,
+        _ => false,
+    }
+}
+
+/// ログインなしの人 (ゲスト) が触れるのはデモのプロジェクトだけ
+async fn guest_guard(State(app): State<Shared>, req: axum::extract::Request, next: axum::middleware::Next) -> Response {
+    if app.access.is_some() && req.headers().get("cf-access-jwt-assertion").is_none() && !is_owner(&app, req.headers()) {
+        let path = req.uri().path().to_string();
+        if let Some(pid) = path.strip_prefix("/api/p/").or_else(|| path.strip_prefix("/p/")).and_then(|r| r.split('/').next()) {
+            match store::project_get(&app.db, pid).await {
+                Ok(Some(p)) if p.kind == "demo" && guest_open(&app) => {}
+                _ => return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "ログインが必要です" }))).into_response(),
+            }
+        }
+    }
+    next.run(req).await
 }
 
 /// その画面での役割。デモでは見え方を切り替えられる。本番は登録された役割のまま
@@ -446,6 +483,10 @@ async fn act(State(app): State<Shared>, P((pid, cid, action)): P<(String, String
     if app.jobs.lock().unwrap().contains_key(&pid) {
         return Err(bad("別の処理が動いています。終わるまでお待ちください"));
     }
+    // 確定したコードはこの PC で動くので、ログインなしの人には確定させない
+    if u.email == GUEST && matches!(action.as_str(), "confirm" | "admin-approve") {
+        return Err(bad("公開中のゲストは、確定と管理者の承認はできません (見本で確かめるところまでです)"));
+    }
     let (a, id, c, by) = (app.clone(), pid.clone(), cid.clone(), u.name.clone());
     match action.as_str() {
         "approve" | "admin-approve" => {
@@ -574,6 +615,8 @@ async fn main() -> anyhow::Result<()> {
         procs: Mutex::new(HashMap::new()), jobs: Mutex::new(HashMap::new()),
         dev_user: std::env::var("PF_DEV_USER").ok().filter(|s| !s.is_empty()),
         access: access::Access::from_env(),
+        guest_until: std::env::var("PF_PUBLIC_GUEST_UNTIL").ok().and_then(|s| s.trim().parse().ok()),
+        owner_key: std::env::var("PF_OWNER_KEY").ok().filter(|s| s.len() >= 24),
         sandbox: std::env::var("PF_SANDBOX").map(|x| x == "docker").unwrap_or(false),
         demo_repo: std::env::var("PF_DEMO_REPO").ok().filter(|s| !s.is_empty()),
         admins: std::env::var("PF_ADMINS").unwrap_or_default().split(',').map(|s| s.trim().to_lowercase()).filter(|s| !s.is_empty()).collect(),
@@ -637,6 +680,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/p/:pid/changes/:cid/:action", post(act))
         .route("/p/:pid/:which/", any(proxy_root))
         .route("/p/:pid/:which/*rest", any(proxy))
+        .layer(axum::middleware::from_fn_with_state(app.clone(), guest_guard))
         .with_state(app);
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await?;
     println!("Promise Factory: http://127.0.0.1:{port} / AI: {} / 隔離: {} / PR の出口: {}", app_for_shutdown.llm.name(), if app_for_shutdown.sandbox { "docker" } else { "なし" }, app_for_shutdown.demo_repo.clone().unwrap_or_else(|| "なし".into()));

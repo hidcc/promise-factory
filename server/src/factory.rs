@@ -34,6 +34,10 @@ pub struct App {
     pub demo_repo: Option<String>,
     pub access: Option<crate::access::Access>,
     pub admins: Vec<String>,
+    /// 期限つきの公開: この時刻 (UNIX 秒) まで、ログインなしの人をゲストとしてデモに入れる (PF_PUBLIC_GUEST_UNTIL)
+    pub guest_until: Option<u64>,
+    /// 公開中に持ち主が管理者として入るための鍵 (PF_OWNER_KEY)
+    pub owner_key: Option<String>,
 }
 
 pub type Shared = Arc<App>;

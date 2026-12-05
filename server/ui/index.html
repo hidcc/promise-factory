@@ -239,7 +239,9 @@ let ME = null, PROJECTS = [], S = null, CARDS = [], USERS = [];
 let env = localStorage.pfEnv || 'demo', viewAs = localStorage.pfViewAs || 'admin', pid = localStorage.pfPid || null, frameTab = 'live', lastKey = '';
 
 // ---------- 通信 ----------
-const headers = () => ({ 'content-type': 'application/json', ...(env === 'demo' ? { 'x-pf-view-as': viewAs } : {}) });
+// 公開中に持ち主が入るための鍵。URL の # の後ろで渡す (サーバーには送られない場所)
+if (location.hash.startsWith('#key=')) { localStorage.pfKey = location.hash.slice(5); location.hash = ''; }
+const headers = () => ({ 'content-type': 'application/json', ...(env === 'demo' ? { 'x-pf-view-as': viewAs } : {}), ...(localStorage.pfKey ? { 'x-pf-key': localStorage.pfKey } : {}) });
 async function api(path, data) {
   const r = await fetch(path, { method: data === undefined ? 'GET' : 'POST', headers: headers(), body: data === undefined ? undefined : JSON.stringify(data) });
   const j = await r.json().catch(() => ({}));
