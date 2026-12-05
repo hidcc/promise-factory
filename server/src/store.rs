@@ -16,6 +16,7 @@ create table if not exists projects (
   doc_name text not null, doc_text text not null, version int not null default 0,
   general jsonb not null default '{}', accepted_by text, accepted_at text, ingest jsonb,
   created_at timestamptz not null default now());
+alter table projects add column if not exists strategy jsonb not null default '{}';
 create table if not exists promises (
   project_id text not null references projects(id) on delete cascade, id text not null,
   status text not null, version int not null, body jsonb not null, primary key (project_id, id));
@@ -52,6 +53,8 @@ pub struct Project {
     pub accepted_by: Option<String>,
     pub accepted_at: Option<String>,
     pub ingest: Option<Value>,
+    /// 数字・提案・効果の測定 (project_put では書かない。strategy_put だけが書く)
+    pub strategy: Value,
 }
 
 /// 変更依頼 1 件
@@ -99,6 +102,7 @@ fn project_of(r: &sqlx::postgres::PgRow) -> Project {
         port_base: r.get::<i32, _>("port_base") as u16, doc_name: r.get("doc_name"), doc_text: r.get("doc_text"),
         version: r.get("version"), general: r.get::<Json<Value>, _>("general").0, accepted_by: r.get("accepted_by"),
         accepted_at: r.get("accepted_at"), ingest: r.get::<Option<Json<Value>>, _>("ingest").map(|j| j.0),
+        strategy: r.get::<Json<Value>, _>("strategy").0,
     }
 }
 pub async fn project_get(db: &PgPool, id: &str) -> Result<Option<Project>> {
@@ -122,7 +126,12 @@ pub async fn project_clear(db: &PgPool, id: &str) -> Result<()> {
     for t in ["promises", "changes", "events", "agent_runs"] {
         sqlx::query(&format!("delete from {t} where project_id = $1")).bind(id).execute(db).await?;
     }
-    sqlx::query("update projects set version = 0, general = '{}', accepted_by = null, accepted_at = null, ingest = null where id = $1").bind(id).execute(db).await?;
+    sqlx::query("update projects set version = 0, general = '{}', accepted_by = null, accepted_at = null, ingest = null, strategy = '{}' where id = $1").bind(id).execute(db).await?;
+    Ok(())
+}
+
+pub async fn strategy_put(db: &PgPool, id: &str, v: &Value) -> Result<()> {
+    sqlx::query("update projects set strategy = $2 where id = $1").bind(id).bind(Json(v)).execute(db).await?;
     Ok(())
 }
 

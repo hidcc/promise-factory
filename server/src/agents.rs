@@ -217,8 +217,10 @@ fn plain_text(text: &str) -> String {
 
 const CASE_FORMAT: &str = r#"確認例 (case) の形:
 { "label": "人が読む一文。例: 49,999円の申請は上長の承認が要らない",
-  "steps": [ { "method": "POST" | "PUT" | "GET", "path": "/api/...", "body": { ... }, "saveAs": "名前", "expect": { "status": 数字, "body": { ... }, "bodyNot": { ... } } } ] }
+  "steps": [ { "method": "POST" | "PUT" | "GET", "path": "/api/...", "as": "利用者の ID", "body": { ... }, "saveAs": "名前", "expect": { "status": 数字, "body": { ... }, "bodyNot": { ... } } } ] }
 - path・body・expect の中の {名前.項目} (例: {e1.id}) は、前の手順で saveAs した応答の値に置き換わる。${...} や他の書き方は使わない。
+- as は、文書に「だれとして操作するか」の決まり (利用者の ID) があるアプリでだけ付ける。その利用者として操作する。役割で結果が変わる約束では、どの手順にも必ず付ける。
+- path・body・expect の {名前.項目} の項目は、応答が入れ子なら {名前.opportunity.id} のように . でたどれる (path の中では 1 段だけ)。
 - expect の無い手順は準備の操作で、成功 (400 未満) しなければならない。確かめたい手順にだけ expect を付ける。
 - expect.body は応答に含まれるべき項目 (部分一致)。配列は「その要素をすべて含む」で、要素がオブジェクトなら書いた項目だけを比べる。空の配列 [] は「空である」。
 - expect.bodyNot は入っていてはいけない内容。配列は「その要素をどれも含まない」。
@@ -297,10 +299,12 @@ impl Agent for Reader {
     "cases": [ 確認例, ... ],
     "policy": {{
       "change": "現場" | "要確認",   // この約束の中身を現場の判断で変えてよいか
-      "range": {{ "min": 数字, "max": 数字 }} | null,   // 現場で変えてよい数値の幅 (円)。無ければ null
+      "range": {{ "min": 数字, "max": 数字 }} | null,   // 現場で変えてよい数値の幅 (円や % の数字だけ)。無ければ null
       "fix": "現場" | "要確認",   // 約束は変えずに、アプリを文書どおりに直す修正を現場の判断でしてよいか
       "quote": "その根拠になる文書の一文をそのまま。無ければ空文字" }} }} ],
-  "general": {{ "addApprovalStage": "現場" | "要確認", "quote": "承認の段階を増やしてよいかの根拠の一文をそのまま。無ければ空文字" }} }}
+  "general": {{ "addApprovalStage": "現場" | "要確認", "quote": "承認の段階を増やしてよいかの根拠の一文をそのまま。無ければ空文字",
+    "addFeature": "現場" | "要確認",   // 既存のルールを変えない新しい機能を、現場の判断で足してよいか。文書に書かれていなければ "要確認"
+    "featureQuote": "その根拠の一文をそのまま。無ければ空文字" }} }}
 
 --- 文書: {} ---
 {}"#,
@@ -389,13 +393,13 @@ impl Agent for Planner {
 
 返す JSON の形:
 {{ "understanding": "依頼をどう受け取ったかを、非エンジニアに分かる一文で",
-  "kind": "数値の変更" | "承認段階の追加" | "文書どおりに直す" | "その他",
+  "kind": "数値の変更" | "承認段階の追加" | "新機能の追加" | "文書どおりに直す" | "その他",   // 既存の約束を変えずに機能を足すだけなら「新機能の追加」
   "targets": [ {{
     "id": "今の約束の ID。新しく足すなら NEW",
     "action": "変更" | "追加" | "実装",
     "title": "短い名前",
     "statement": "変えた後の約束を一文で",
-    "newValue": 数字 | null,   // 数値の変更なら変えた後の値 (円)
+    "newValue": 数字 | null,   // 数値の変更なら変えた後の値 (円や % の数字だけ)
     "cases": [ 確認例, ... ],
     "reason": "なぜこの約束が対象かを一文で" }} ],
   "impact": "ほかの約束への影響を一文で (無ければ「ほかの約束は変わりません」)",
@@ -502,6 +506,90 @@ impl Agent for Explainer {
     }
 }
 
+// ================= 提案係 =================
+
+pub struct Strategist;
+
+#[derive(Serialize)]
+pub struct StrategistBrief {
+    /// 文書のうち、目的とルールの節 (誰が変えてよいかの節は渡さない)
+    pub doc_text: String,
+    /// 業務アプリが出した数字と内訳。計算はアプリがしたもので、AI は読むだけ
+    pub metrics: Value,
+    pub promises: Vec<Value>,
+}
+
+#[derive(Deserialize, Serialize, Clone, Debug)]
+pub struct Opportunity {
+    #[serde(default)]
+    pub id: String,
+    pub title: String,
+    #[serde(default)]
+    pub evidence: String,
+    pub request: String,
+    pub metric: String,
+    pub target: f64,
+    #[serde(default)]
+    pub why: String,
+}
+
+#[derive(Deserialize, Serialize, Clone, Debug)]
+pub struct Proposal {
+    #[serde(default)]
+    pub reading: String,
+    #[serde(default)]
+    pub opportunities: Vec<Opportunity>,
+}
+
+impl Agent for Strategist {
+    const CARD: Card = Card {
+        role: "strategist",
+        name: "提案係",
+        ai: true,
+        job: "業務アプリの数字を読み、目的の数字を伸ばす新しい機能を、根拠と目標つきで提案する",
+        sees: &["文書の目的とルール", "業務アプリが計算した数字と内訳", "約束の文"],
+        hidden: &["誰が変えてよいかの範囲", "アプリのコード", "効いたかどうかの判定"],
+        returns: "提案 (根拠の数字・依頼の文・伸ばす数字・目標値)",
+        tools: "",
+    };
+    type Brief = StrategistBrief;
+    type Report = Proposal;
+
+    fn system(&self) -> String {
+        "あなたは「提案係」です。現場に入り込んだ開発担当 (FDE) の戦略の役として、業務アプリの数字を読み、会社の目的の数字を伸ばす新しい機能を提案します。コードは書きません。\n守ること:\n- 根拠は渡された数字と内訳だけ。内訳の行の名前と値をそのまま引用する。差が小さい内訳や件数の少ない行は根拠にしない。\n- 提案は、今ある約束 (運用ルール) を変えずに足せる機能に限る。ルールを緩める提案はしない。\n- 依頼の文は、開発チームがそのまま作れるくらい具体的に書く (いつ、何に対して、何が起きるか。API の項目名が分かるならそれも)。\n- 目標値は、内訳の数字から説明できる控えめな値にする。効いたかどうかは別の仕組みが実データで判定するので、盛らない。\n- 提案は 1〜3 個。効きそうな順に並べる。\n- 返すのは JSON 1 個だけ。前置きや説明を書かない。".into()
+    }
+
+    fn prompt(&self, b: &StrategistBrief) -> String {
+        format!(
+            r#"--- 文書 ---
+{}
+
+--- 業務アプリが出した数字 (sample は決着した件数) ---
+{}
+
+--- 今の約束 ---
+{}
+
+返す JSON の形:
+{{ "reading": "数字から読み取れることを、非エンジニアに分かる 2 文以内で",
+  "opportunities": [ {{
+    "title": "機能の短い名前",
+    "evidence": "根拠にした数字 (内訳の行の名前と値をそのまま)",
+    "request": "開発チームへの依頼の文",
+    "metric": "伸ばす数字の key (上の metrics の key のどれか)",
+    "target": 数字,   // その数字の目標値 (単位は metrics と同じ)
+    "why": "なぜその目標値かを一文で" }} ] }}"#,
+            b.doc_text,
+            serde_json::to_string_pretty(&b.metrics).unwrap_or_default(),
+            serde_json::to_string_pretty(&b.promises).unwrap_or_default()
+        )
+    }
+
+    fn parse(&self, text: &str) -> Result<Proposal> {
+        parse_json(text)
+    }
+}
+
 /// AI ではない係の名札。同じ表に並べて、誰が何を決めるかを見えるようにする
 pub fn cards() -> Value {
     json!([
@@ -509,6 +597,8 @@ pub fn cards() -> Value {
         Planner::CARD,
         Builder::CARD,
         Explainer::CARD,
+        Strategist::CARD,
+        Card { role: "measurer", name: "計測係", ai: false, job: "確定のあとの実データで、効果の約束が当たったかを判定する", sees: &["業務アプリが計算した数字", "効果の約束 (基準と目標)"], hidden: &["AI の説明", "提案の文"], returns: "効いた / 目標に届かず / 効かなかった / まだ分からない", tools: "" },
         Card { role: "checker", name: "照合係", ai: false, job: "約束の根拠の一文が、本当に文書にあるかを文字で照合する", sees: &["約束の候補", "開発担当の文書"], hidden: &[], returns: "登録できる / できない", tools: "" },
         Card { role: "gatekeeper", name: "関所", ai: false, job: "その変更を現場で確定できるかを、約束ごとの範囲と照らして決める。進み方の規則も守る", sees: &["計画の対象と数値", "約束ごとの変えてよい範囲", "操作した人の役割"], hidden: &["依頼の文の言い回し"], returns: "進めてよい / 管理者の判断が要る", tools: "" },
         Card { role: "verifier", name: "実行係", ai: false, job: "確認例を検証用のアプリで実行し、合否と実際の結果を返す", sees: &["確認例", "検証用のアプリ"], hidden: &["依頼の文", "AI の説明"], returns: "約束ごとの合否", tools: "" },

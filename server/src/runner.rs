@@ -21,6 +21,9 @@ pub struct Step {
     pub path: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub body: Option<Value>,
+    /// だれとして操作するか (利用者の ID)。x-user ヘッダで送る
+    #[serde(default, rename = "as", skip_serializing_if = "Option::is_none")]
+    pub as_user: Option<String>,
     #[serde(default, rename = "saveAs", skip_serializing_if = "Option::is_none")]
     pub save_as: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -157,8 +160,10 @@ fn resolve_value(v: &Value, saved: &HashMap<String, Value>) -> Value {
             let key = text.strip_prefix('$').unwrap_or(text);
             if let Some(inner) = key.strip_prefix('{').and_then(|x| x.strip_suffix('}')) {
                 if let Some((name, field)) = inner.split_once('.') {
-                    if let Some(found) = saved.get(name).and_then(|s| s.get(field)) {
-                        return found.clone();
+                    // 項目は a.b のように入れ子でも指せる
+                    let found = saved.get(name).and_then(|root| field.split('.').try_fold(root.clone(), |v, k| v.get(k).cloned()));
+                    if let Some(found) = found {
+                        return found;
                     }
                 }
             }
@@ -180,6 +185,9 @@ async fn run_case(client: &reqwest::Client, base: &str, case: &Case) -> CaseResu
             Ok(path) => {
                 let method = reqwest::Method::from_bytes(step.method.as_bytes()).unwrap_or(reqwest::Method::GET);
                 let mut req = client.request(method, format!("{base}{path}"));
+                if let Some(user) = &step.as_user {
+                    req = req.header("x-user", user);
+                }
                 if step.method != "GET" {
                     if let Some(body) = &step.body {
                         req = req.json(&resolve_value(body, &saved));

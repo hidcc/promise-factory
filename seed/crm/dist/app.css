@@ -1,0 +1,209 @@
+/* The Model 画面 の見た目。部品の土台は SLDS 2.25.1 (BSD-3)、ここは画面の構成と追加部品だけ。 */
+:root {
+  --crm-bg: #f3f2f2;
+  --crm-brand: #0176d3;
+  --crm-brand-dark: #014486;
+  --crm-ink: #181818;
+  --crm-soft: #444444;
+  --crm-muted: #706e6b;
+  --crm-line: #dddbda;
+  --crm-card: #ffffff;
+  --crm-ok: #2e844a;
+  --crm-warn: #a96404;
+  --crm-bad: #ba0517;
+  --crm-mark: #fff3c4;
+}
+html, body { background: var(--crm-bg); color: var(--crm-ink); font-family: -apple-system, "Hiragino Sans", "Noto Sans JP", "Yu Gothic", Meiryo, sans-serif; }
+body { line-break: strict; }
+.crm-app { min-height: 100vh; display: flex; flex-direction: column; padding-bottom: 44px; }
+
+/* グローバルヘッダーとアプリタブ */
+.crm-global { display: flex; justify-content: space-between; align-items: center; background: #fff; border-bottom: 1px solid var(--crm-line); padding: 6px 16px; gap: 12px; }
+.crm-brand { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 15px; }
+.crm-logo { display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 6px; background: var(--crm-brand); color: #fff; font-weight: 700; }
+.crm-tenant { font-weight: 400; color: var(--crm-muted); font-size: 12px; margin-left: 8px; }
+.crm-me { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--crm-muted); white-space: nowrap; }
+.crm-me .slds-select { min-width: 240px; }
+.crm-nav { display: flex; align-items: stretch; background: #fff; border-bottom: 3px solid var(--crm-brand); padding: 0 16px; overflow-x: auto; white-space: nowrap; box-shadow: 0 2px 2px rgba(0,0,0,.04); }
+.crm-appname { font-weight: 700; padding: 10px 16px 10px 0; margin-right: 8px; border-right: 1px solid var(--crm-line); font-size: 16px; }
+.crm-nav a { padding: 11px 12px 8px; color: var(--crm-ink); border-bottom: 3px solid transparent; margin-bottom: -3px; font-size: 13px; text-decoration: none; }
+.crm-nav a:hover { background: #f3f3f3; }
+.crm-nav a.is-active { border-bottom-color: var(--crm-brand-dark); font-weight: 700; }
+.crm-main { padding: 12px 16px; flex: 1; max-width: 1600px; width: 100%; margin: 0 auto; }
+
+/* 下帯: データ・AI・権限・ログ (情シスへの答えを出し続ける) */
+.crm-trust { position: fixed; left: 0; right: 0; bottom: 0; display: flex; gap: 24px; flex-wrap: wrap; background: #032d60; color: #e5effa; font-size: 12px; padding: 8px 16px; z-index: 50; }
+.crm-trust b { color: #fff; margin-right: 6px; }
+
+/* ページヘッダー */
+.crm-header { margin-bottom: 12px; border-radius: 4px; }
+.crm-icon { display: inline-grid; place-items: center; width: 32px; height: 32px; border-radius: 4px; color: #fff; font-weight: 700; background: #5867e8; }
+.crm-icon_account { background: #5867e8; } .crm-icon_opportunity { background: #ff5d2d; } .crm-icon_lead { background: #f88962; }
+.crm-icon_order { background: #2e844a; } .crm-icon_handoff { background: #7f56d9; } .crm-icon_case { background: #f2cf5b; color: #181818; }
+.crm-icon_model { background: #0176d3; } .crm-icon_settings { background: #706e6b; } .crm-icon_audit { background: #3e3e3c; }
+
+.crm-highlights { display: flex; flex-wrap: wrap; gap: 8px 40px; background: #fff; border-radius: 4px; padding: 12px 16px; margin-bottom: 12px; border: 1px solid var(--crm-line); }
+.crm-highlights label { display: block; font-size: 12px; color: var(--crm-muted); }
+.crm-highlights b { font-size: 14px; }
+.crm-path { margin-bottom: 12px; background: #fff; padding: 8px 12px; border-radius: 4px; border: 1px solid var(--crm-line); }
+.crm-lost { background: #fef1ee; color: var(--crm-bad); padding: 10px 16px; border-radius: 4px; margin-bottom: 12px; }
+.crm-tabs { background: #fff; padding: 0 12px; border-radius: 4px 4px 0 0; border: 1px solid var(--crm-line); border-bottom: none; }
+
+.slds-card { margin-bottom: 12px; }
+.crm-count { color: var(--crm-muted); font-weight: 400; margin-left: 4px; }
+.crm-hint { font-size: 12px; color: var(--crm-muted); }
+.crm-sub { display: block; font-size: 12px; color: var(--crm-muted); font-weight: 400; }
+.crm-why { font-size: 12px; color: var(--crm-muted); margin-top: 8px; line-height: 1.6; }
+.crm-empty { color: var(--crm-muted); font-size: 13px; padding: 8px 0; }
+.crm-loading { padding: 24px; color: var(--crm-muted); }
+.crm-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
+.crm-row-between { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
+.crm-plain { list-style: disc; padding-left: 20px; } .crm-plain li { margin: 4px 0; }
+.crm-click { cursor: pointer; } .crm-click:hover td { background: #f3f9ff; }
+.crm-table-card { overflow-x: auto; }
+.crm-row-actions { white-space: nowrap; } .crm-row-actions .slds-button { margin-right: 4px; }
+.crm-stale { color: var(--crm-warn); font-weight: 700; }
+.crm-mini { font-size: 12px; margin-top: 8px; }
+
+/* ホーム */
+.crm-hello { margin: 4px 0 12px; }
+.crm-hello h1 { font-size: 22px; font-weight: 700; }
+.crm-hello h1 span { font-size: 14px; color: #fff; background: var(--crm-brand); border-radius: 12px; padding: 2px 10px; margin-left: 8px; vertical-align: middle; }
+.crm-hello p { color: var(--crm-soft); margin-top: 4px; }
+.crm-list { margin: 0; }
+.crm-list li { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 4px 8px; padding: 8px 4px; border-bottom: 1px solid #eee; cursor: pointer; }
+.crm-list li:hover { background: #f3f9ff; }
+.crm-list li b { grid-column: 2; } .crm-list li .crm-sub { grid-column: 2; }
+.crm-list li > .slds-badge { grid-row: span 2; }
+.crm-go { grid-column: 3; grid-row: 1 / span 2; color: var(--crm-brand); font-size: 12px; }
+.crm-inline { grid-column: 3; grid-row: 1 / span 2; }
+.crm-capture { display: grid; grid-template-columns: 140px 1fr auto; gap: 8px; align-items: start; }
+
+/* 下書きの確定 */
+.crm-source { white-space: pre-wrap; font-family: inherit; font-size: 14px; line-height: 1.8; background: #fafaf9; border: 1px solid var(--crm-line); border-radius: 4px; padding: 12px; margin: 0; }
+.crm-source mark { background: var(--crm-mark); border-bottom: 2px solid #e4a201; padding: 0 1px; }
+.crm-subject { font-weight: 700; margin-bottom: 8px; }
+.crm-claims li { padding: 6px 0; border-bottom: 1px dashed #eee; }
+.crm-claims li.is-off { opacity: .45; }
+.crm-claims input { margin-right: 6px; }
+.slds-form-element { margin-bottom: 10px; }
+
+.crm-ai { display: inline-block; font-size: 11px; padding: 1px 8px; border-radius: 10px; border: 1px solid var(--crm-line); color: var(--crm-soft); background: #fff; }
+.crm-ai_codex, .crm-ai_grok, .crm-ai_http { border-color: #7f56d9; color: #5a3fb0; }
+
+/* 出典 */
+.crm-citations { margin: 6px 0 0; }
+.crm-citations li { padding: 4px 0 4px 10px; border-left: 3px solid #e4a201; margin: 4px 0; }
+.crm-claim { display: block; font-size: 13px; }
+.crm-quote { display: block; font-size: 12px; color: var(--crm-muted); }
+
+/* 時系列 */
+.crm-timeline { background: #fff; border: 1px solid var(--crm-line); border-radius: 0 0 4px 4px; padding: 8px 12px; }
+.crm-tl { border-left: 3px solid var(--crm-brand); padding: 6px 0 10px 12px; margin: 6px 0; }
+.crm-tl_email { border-left-color: #939393; } .crm-tl_call { border-left-color: #2e844a; } .crm-tl_meeting { border-left-color: #5867e8; } .crm-tl_fax { border-left-color: #dd7a01; }
+.crm-tl-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.crm-tl-head .crm-sub { display: inline; }
+.crm-tl-summary { margin: 4px 0; }
+.crm-confirmed { font-size: 11px; color: var(--crm-muted); margin-top: 4px; }
+
+/* 引き継ぎ */
+.crm-brief { white-space: pre-wrap; font-family: inherit; font-size: 13px; line-height: 1.7; margin: 0 0 6px; }
+.crm-open { font-size: 12px; color: var(--crm-warn); margin: 4px 0; }
+.crm-form-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 8px 0; }
+.crm-form-row .slds-select { width: auto; min-width: 160px; }
+.crm-handoff-draft { border-top: 1px solid var(--crm-line); margin-top: 12px; padding-top: 12px; }
+.crm-form-grid { display: grid; grid-template-columns: 120px 1fr; gap: 8px; align-items: center; margin-top: 10px; }
+
+/* かんばん */
+.crm-kanban { display: grid; grid-template-columns: repeat(5, minmax(220px, 1fr)); gap: 10px; overflow-x: auto; }
+.crm-col { background: #fff; border: 1px solid var(--crm-line); border-radius: 4px; padding: 8px; min-height: 300px; }
+.crm-col header { display: flex; flex-direction: column; border-bottom: 2px solid var(--crm-brand); padding-bottom: 6px; margin-bottom: 8px; }
+.crm-col header span { font-size: 12px; color: var(--crm-muted); }
+.crm-kcard { display: flex; flex-direction: column; gap: 2px; border: 1px solid var(--crm-line); border-radius: 4px; padding: 8px; margin-bottom: 8px; cursor: pointer; background: #fff; }
+.crm-kcard:hover { box-shadow: 0 2px 4px rgba(0,0,0,.12); }
+.crm-kcard span { font-size: 12px; color: var(--crm-soft); }
+.crm-kmeta { font-variant-numeric: tabular-nums; }
+.crm-knext { color: var(--crm-brand-dark) !important; }
+
+/* 注文の確定 */
+.crm-fax .crm-source { background: #fbfaf5; font-family: "Courier New", "Noto Sans JP", monospace; border-style: dashed; filter: contrast(1.05); }
+.crm-cand { display: flex; gap: 10px; border: 1px solid var(--crm-line); border-radius: 4px; padding: 10px; margin-bottom: 8px; cursor: pointer; background: #fff; }
+.crm-cand.is-picked { border-color: var(--crm-brand); box-shadow: 0 0 0 1px var(--crm-brand); background: #f3f9ff; }
+.crm-cand-body { flex: 1; }
+.crm-cand-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.crm-cand-head .crm-sub { display: inline; }
+.crm-rank { font-size: 11px; color: #fff; background: #706e6b; border-radius: 3px; padding: 0 6px; }
+.crm-scorebar { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; font-variant-numeric: tabular-nums; font-size: 12px; }
+.crm-scoretrack { display: inline-block; width: 80px; height: 6px; background: #e5e5e5; border-radius: 3px; overflow: hidden; }
+.crm-scoretrack i { display: block; height: 100%; background: var(--crm-brand); }
+.crm-reasons { list-style: none; margin: 6px 0; } .crm-reasons li::before { content: "✓ "; color: var(--crm-ok); } .crm-reasons li { font-size: 12px; }
+.crm-warn { font-size: 12px; color: var(--crm-warn); } .crm-ok { font-size: 12px; color: var(--crm-ok); }
+.crm-confirm-bar { display: flex; justify-content: flex-end; gap: 8px; background: #fff; border: 1px solid var(--crm-line); border-radius: 4px; padding: 10px; }
+.crm-diffs li, .crm-order-mini li { font-size: 12px; margin: 4px 0; }
+.crm-order-mini { border-bottom: 1px solid #eee; padding: 6px 0; cursor: pointer; }
+
+/* 点数・健全度 */
+.crm-score { font-variant-numeric: tabular-nums; font-weight: 700; } .crm-score.is-hot { color: var(--crm-bad); } .crm-score.is-warm { color: var(--crm-warn); }
+.crm-health { font-weight: 700; font-variant-numeric: tabular-nums; } .crm-health.is-bad { color: var(--crm-bad); } .crm-health.is-mid { color: var(--crm-warn); } .crm-health.is-good { color: var(--crm-ok); }
+.crm-health-strip { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; margin-bottom: 12px; }
+.crm-health-card { background: #fff; border: 1px solid var(--crm-line); border-radius: 4px; padding: 10px; cursor: pointer; display: flex; flex-direction: column; gap: 2px; }
+
+/* The Model */
+.crm-funnel-row { display: grid; grid-template-columns: 160px 1fr 50px 90px; align-items: center; gap: 10px; padding: 6px 0; }
+.crm-funnel-label { display: flex; align-items: center; gap: 6px; font-size: 13px; }
+.crm-funnel-label i { width: 10px; height: 10px; border-radius: 2px; display: inline-block; }
+.crm-funnel-bar { background: #f3f3f3; height: 18px; border-radius: 2px; overflow: hidden; }
+.crm-funnel-bar b { display: block; height: 100%; }
+.crm-funnel-num { font-variant-numeric: tabular-nums; font-weight: 700; text-align: right; }
+.crm-funnel-rate { font-size: 12px; color: var(--crm-muted); }
+.crm-kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-top: 14px; border-top: 1px solid var(--crm-line); padding-top: 12px; }
+.crm-kpis label { display: block; font-size: 12px; color: var(--crm-muted); } .crm-kpis b { font-size: 18px; font-variant-numeric: tabular-nums; }
+.crm-stuck li { display: flex; gap: 12px; align-items: center; padding: 10px 4px; border-bottom: 1px solid #eee; cursor: pointer; }
+.crm-stuck li:hover { background: #f3f9ff; }
+.crm-stuck-n { font-size: 24px; font-weight: 700; min-width: 40px; text-align: right; color: var(--crm-muted); font-variant-numeric: tabular-nums; }
+.crm-stuck li.is-on .crm-stuck-n { color: var(--crm-warn); }
+.crm-exports { display: flex; gap: 8px; flex-wrap: wrap; }
+
+@media (max-width: 720px) {
+  .crm-capture { grid-template-columns: 1fr; }
+  .crm-funnel-row { grid-template-columns: 110px 1fr 40px; } .crm-funnel-rate { display: none; }
+  .crm-kpis { grid-template-columns: 1fr 1fr; }
+  .crm-global { flex-wrap: wrap; } .crm-me .slds-select { min-width: 0; }
+}
+
+/* SLDS の Path は完了した段の名前を隠してチェックの絵に替える。絵 (SVG スプライト) は同梱しないので名前を出す */
+.crm-path .slds-path__item.slds-is-complete .slds-path__title { transform: none; opacity: 1; }
+.crm-path .slds-path__item.slds-is-complete .slds-path__stage { display: none; }
+
+/* 目標の分解 */
+.crm-icon_goal { background: #04844b; }
+.crm-owner-filter { width: auto; min-width: 180px; margin-right: 8px; }
+.crm-objective { background: #fff; border: 1px solid var(--crm-line); border-radius: 4px; padding: 16px; margin-bottom: 12px; }
+.crm-obj-head { display: grid; grid-template-columns: 1fr 260px auto; gap: 16px; align-items: center; border-bottom: 1px solid var(--crm-line); padding-bottom: 12px; margin-bottom: 12px; }
+.crm-obj-head h2 { font-size: 22px; font-weight: 700; margin: 2px 0; }
+.crm-level { display: inline-block; font-size: 11px; color: #fff; background: #3e3e3c; border-radius: 3px; padding: 1px 8px; }
+.crm-kpis-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 12px; }
+.crm-kpi { border: 1px solid var(--crm-line); border-top: 4px solid #706e6b; border-radius: 4px; padding: 12px; background: #fcfcfc; }
+.crm-kpi header { cursor: pointer; display: flex; flex-direction: column; gap: 4px; }
+.crm-kpi h3 { font-size: 15px; font-weight: 700; }
+.crm-rationale { font-size: 12px; color: var(--crm-soft); background: #f3f3f3; border-radius: 3px; padding: 6px 8px; line-height: 1.6; }
+.crm-todos { margin-top: 10px; }
+.crm-todos li { display: grid; grid-template-columns: 20px 1fr; gap: 6px; padding: 8px 0; border-top: 1px solid #eee; }
+.crm-todos li.is-done .crm-todo-link, .crm-todos li.is-done a { text-decoration: line-through; color: var(--crm-muted); }
+.crm-todo-link { cursor: pointer; color: var(--crm-ink); font-weight: 600; }
+.crm-todo-link:hover { color: var(--crm-brand); }
+.crm-why-inline { display: block; font-size: 11px; color: var(--crm-muted); }
+.crm-todo-add { display: block !important; } .crm-todo-add .slds-input { font-size: 12px; }
+.crm-progress { display: inline-flex; align-items: center; gap: 8px; font-variant-numeric: tabular-nums; }
+.crm-progress-track { display: inline-block; width: 140px; height: 8px; background: #e5e5e5; border-radius: 4px; overflow: hidden; }
+.crm-progress-track i { display: block; height: 100%; background: var(--crm-ok); }
+.crm-progress.is-big .crm-progress-track { width: 200px; height: 12px; } .crm-progress.is-big b { font-size: 20px; }
+.crm-rates { display: grid; grid-template-columns: repeat(5, 1fr); gap: 12px; }
+.crm-rates label { display: block; font-size: 12px; color: var(--crm-muted); } .crm-rates b { font-size: 20px; font-variant-numeric: tabular-nums; }
+.crm-seg { display: flex; gap: 8px; margin-bottom: 12px; }
+.crm-focus { border-top: 4px solid #04844b; }
+.crm-focus-list li { display: grid; grid-template-columns: 36px 1fr auto; gap: 10px; align-items: center; padding: 10px 4px; border-bottom: 1px solid #eee; cursor: pointer; }
+.crm-focus-list li:hover { background: #f3f9ff; }
+.crm-focus-n { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: #04844b; color: #fff; font-weight: 700; }
+@media (max-width: 720px) { .crm-obj-head { grid-template-columns: 1fr; } .crm-rates { grid-template-columns: 1fr 1fr; } }
+.crm-more { display: block !important; text-align: center; font-size: 12px; } .crm-more a { cursor: pointer; }

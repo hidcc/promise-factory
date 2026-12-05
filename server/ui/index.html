@@ -143,6 +143,17 @@
   .samples { display: grid; gap: 4px; margin: 8px 0; }
   .samples button { text-align: left; border: 1px solid var(--line); background: var(--surface); color: var(--brand); border-radius: 4px; padding: 4px 12px; cursor: pointer; }
   .empty { text-align: center; padding: 32px 16px; color: var(--weak); }
+  .tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-bottom: 12px; }
+  .tile { background: var(--surface); border: 1px solid var(--border); border-radius: 4px; padding: 10px 12px; }
+  .tile b { display: block; font-size: 24px; line-height: 1.3; font-variant-numeric: tabular-nums; }
+  .tile span { color: var(--weak); font-size: 13px; }
+  .opp { border: 1px solid var(--border); border-radius: 4px; padding: 12px 16px; margin-bottom: 8px; background: var(--surface); }
+  .opp h3 { margin: 0 0 4px; font-size: 16px; }
+  .opp .goal { display: flex; gap: 16px; align-items: baseline; flex-wrap: wrap; margin: 8px 0; font-variant-numeric: tabular-nums; }
+  .opp .goal b { font-size: 20px; }
+  .bars { display: grid; grid-template-columns: max-content 1fr max-content; gap: 4px 12px; align-items: center; font-size: 13px; margin: 4px 0 12px; }
+  .bars i { display: block; height: 12px; background: var(--accent); border-radius: 2px; }
+  @media (max-width: 800px) { .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
   .verdict { font-size: 14px; margin-bottom: 12px; }
   .verdict strong { font-size: 18px; display: block; margin-bottom: 2px; }
   .one { max-width: 920px; }
@@ -182,7 +193,7 @@ const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const yen = (n) => Number(n).toLocaleString('ja-JP');
 let ME = null, PROJECTS = [], S = null, CARDS = [], USERS = [];
-let env = localStorage.pfEnv || 'demo', viewAs = localStorage.pfViewAs || 'admin', pid = null, frameTab = 'live', lastKey = '';
+let env = localStorage.pfEnv || 'demo', viewAs = localStorage.pfViewAs || 'admin', pid = localStorage.pfPid || null, frameTab = 'live', lastKey = '';
 
 // ---------- 通信 ----------
 const headers = () => ({ 'content-type': 'application/json', ...(env === 'demo' ? { 'x-pf-view-as': viewAs } : {}) });
@@ -200,7 +211,7 @@ const route = () => { const [tab, id] = location.hash.replace(/^#\/?/, '').split
 const go = (tab, id) => { location.hash = `#/${tab}${id ? '/' + encodeURIComponent(id) : ''}`; };
 const isAdmin = () => S ? S.me.role === 'admin' : ME?.role === 'admin';
 
-const NAV_EMPLOYEE = [['home', 'ホーム'], ['changes', '変更依頼'], ['promises', '約束'], ['app', '業務アプリ']];
+const NAV_EMPLOYEE = [['home', 'ホーム'], ['growth', '戦略'], ['changes', '変更依頼'], ['promises', '約束'], ['app', '業務アプリ']];
 const NAV_ADMIN = [['setup', '登録'], ['queue', '判断待ち'], ['scope', '範囲'], ['users', '利用者'], ['agents', 'エージェント'], ['audit', '記録']];
 
 // ---------- 小さな部品 ----------
@@ -231,7 +242,11 @@ const off = () => S?.job ? 'disabled' : '';
 const current = () => S.changes.find((c) => c.inProgress);
 
 // ================= 従業員の画面 =================
-const SAMPLES = ['上長の承認が必要な金額を 5 万円から 3 万円に変更してください', '10 万円以上の経費は、上長に加えて経理部長の承認も必要にしてください', '30 万円を超える経費を申請できないよう、文書どおりに直してください', '承認済みの経費も、あとから金額を修正できるようにしてください'];
+const SAMPLE_SETS = {
+  crm: [['承認の基準を 15% に', '上長の承認が必要な値引きを 10% 以上から 15% 以上に変更してください'], ['30% の上限を直す', '30% を超える値引きでは見積もりを出せないよう、文書どおりに直してください'], ['受注後も金額を変更可に', '受注した商談も、あとから金額を修正できるようにしてください']],
+  demo: [['金額を 3 万円に', '上長の承認が必要な金額を 5 万円から 3 万円に変更してください'], ['経理部長の承認を足す', '10 万円以上の経費は、上長に加えて経理部長の承認も必要にしてください'], ['30 万円の上限を直す', '30 万円を超える経費を申請できないよう、文書どおりに直してください'], ['承認済みも編集可に', '承認済みの経費も、あとから金額を修正できるようにしてください']],
+};
+const samples = () => SAMPLE_SETS[pid] || SAMPLE_SETS.demo;
 
 function pageHome() {
   if (!S.notebook) return pagehead('変', 'ホーム', '変更を頼む') + card('まだ使えません', `<div class="empty">管理者が文書を読み込むと、ここから変更を頼めます。${isAdmin() ? '<div class="row" style="justify-content:center"><a class="btn brand" href="#/setup" style="display:inline-flex;align-items:center;text-decoration:none">文書を読み込む</a></div>' : ''}</div>`);
@@ -239,9 +254,10 @@ function pageHome() {
   const bad = ps.filter((p) => p.status !== '守られている').length;
   const now = cur ? `<a class="nowbar" href="#/changes/${esc(cur.id)}">${statusBadge(cur)}<span>${esc(cur.request)}</span><b>開く ›</b></a>` : '';
   const compose = `<textarea id="req" rows="3" aria-label="どう変えたいか" placeholder="どう変えたいかを、ふだんの言葉で" ${busy ? 'disabled' : ''}></textarea>
-    ${S.project.kind === 'demo' && !busy ? `<div class="chips">${SAMPLES.map((s, i) => `<button data-act="sample" data-text="${esc(s)}">${['金額を 3 万円に', '経理部長の承認を足す', '30 万円の上限を直す', '承認済みも編集可に'][i]}</button>`).join('')}</div>` : ''}
+    ${S.project.kind === 'demo' && !busy ? `<div class="chips">${samples().map(([n, t]) => `<button data-act="sample" data-text="${esc(t)}">${n}</button>`).join('')}</div>` : ''}
     <div class="row"><button class="btn brand big" data-act="request" ${busy ? 'disabled' : ''}>頼む</button><span class="weak">第 ${S.notebook.version} 版・約束 ${ps.length} 個${bad ? `・<b style="color:var(--ng)">未達 ${bad}</b>` : ''}</span></div>`;
-  return pagehead('変', 'ホーム', '変更を頼む') + now + card(busy ? '進行中の変更が終わると、次を頼めます' : '新しい依頼', compose);
+  const lead = S.metrics ? `<a class="nowbar" href="#/growth">${badge('info', '戦略')}<span>数字を読んで、AI が次に足す機能を提案します</span><b>開く ›</b></a>` : '';
+  return pagehead('変', 'ホーム', '変更を頼む') + now + lead + card(busy ? '進行中の変更が終わると、次を頼めます' : '新しい依頼', compose);
 }
 
 function pageChanges(id) {
@@ -297,6 +313,7 @@ function recordChange(c) {
   if (k === 'passed' && S.project.kind === 'demo') actions += `<button class="btn" data-act="fault" data-id="${c.id}" ${off()}>デモ: 不具合を混ぜる</button>`;
   if (['needsInfo', 'escalated', 'passed', 'failed', 'errored'].includes(k)) actions += `<button class="btn" data-act="discard" data-id="${c.id}" ${off()}>取り下げる</button>`;
   let main = verdict;
+  if (c.outcome) main += card('効果の約束', `<p class="weak">提案「${esc(c.outcome.title)}」から。確定のあとの実データで、計測係が判定します。</p>` + outcomeHtml(c.outcome));
   if (c.plan && c.plan.targets.length) main += card('何が変わるか', c.plan.targets.map(targetHtml).join(''));
   if (c.results && ['passed', 'failed', 'confirmed'].includes(k)) main += card('確かめた結果', resultsHtml(c));
   const notes = (c.builderNotes || []).map((n) => `<p><b>AI の説明${n.repair ? ' (直し)' : ''}:</b> ${esc(n.text)}</p>`).join('');
@@ -389,10 +406,41 @@ const timeline = (events) => events.length ? `<ul class="timeline">${events.map(
 const pageAudit = () => pagehead('録', '監査の記録', 'だれが、いつ、何を認めたか', '', field('件数', String(S.events.length))) + card('記録', timeline(S.events));
 
 // ================= 組み立て =================
+// ---- 戦略: 数字 → 提案 → 効果の約束 → 判定 ----
+const num = (v, unit) => unit === '円' ? `${Math.round(v / 10000).toLocaleString('ja-JP')} 万円` : `${v} ${unit}`;
+const VERDICT = { '効いた': 'ok', '目標に届かず': 'warn', '効かなかった': 'ng', 'まだ分からない': '' };
+function outcomeHtml(o) {
+  const r = o.result;
+  const goal = `<div class="goal"><span>${esc(o.label)}</span><span>基準 <b>${num(o.baseline, o.unit)}</b></span><span>→ 目標 <b>${num(o.target, o.unit)}</b></span>${r ? `<span>→ 実測 <b>${num(r.value, o.unit)}</b> (${r.sample} 件)</span>${badge(VERDICT[r.verdict], r.verdict)}` : badge('', 'まだ測っていません')}</div>`;
+  const uplift = r?.upliftAmount > 0 && r.verdict !== 'まだ分からない' ? `<p class="weak">受注額への効果の見込み: 約 <b>${num(r.upliftAmount, '円')}</b> (この期間の受注額から、受注率が基準のままだった場合との差を計算)</p>` : '';
+  return goal + uplift;
+}
+function pageGrowth() {
+  const m = S.metrics; const st = S.strategy || {}; const prop = st.proposal; const busy = Boolean(S.job);
+  if (!m) return pagehead('戦', '戦略', '数字から次の一手を決める') + card('このアプリには数字の口がありません', '<div class="empty">業務アプリが <code>/api/metrics</code> で数字を出すと、ここで提案と効果の判定が使えます。</div>');
+  const tiles = `<div class="tiles">${m.metrics.map((x) => `<div class="tile"><b>${num(x.value, x.unit)}</b><span>${esc(x.label)}</span></div>`).join('')}</div>`;
+  const breakdowns = m.breakdowns.map((b) => { const max = Math.max(1, ...b.rows.map((r) => r.value)); return `<h3>${esc(b.label)}</h3><div class="bars">${b.rows.map((r) => `<span>${esc(r.name)}</span><i style="width:${Math.round((r.value / max) * 100)}%"></i><span><b>${r.value}${esc(b.unit)}</b> (${r.n} 件)</span>`).join('')}</div>`; }).join('');
+  const adopted = new Set(S.changes.filter((c) => c.outcome && c.key !== 'discarded').map((c) => c.outcome.id + '|' + c.outcome.title));
+  const cur = current();
+  const opps = prop ? `<p>${esc(prop.reading)}</p>` + prop.opportunities.map((o) => `<div class="opp"><h3>${esc(o.title)}</h3><p class="weak">根拠: ${esc(o.evidence)}</p>
+      <div class="goal"><span>${esc(o.label)}</span><span>今 <b>${num(o.baseline, o.unit)}</b></span><span>→ 目標 <b>${num(o.target, o.unit)}</b></span></div><p class="weak">${esc(o.why)}</p>
+      <details class="more"><summary>開発への依頼文</summary><p>${esc(o.request)}</p></details>
+      <div class="row">${adopted.has(o.id + '|' + o.title) ? badge('info', '採用済み') : `<button class="btn brand" data-act="adopt" data-id="${o.id}" ${busy || cur || !S.notebook ? 'disabled' : ''}>これを頼む</button>`}</div></div>`).join('')
+    : `<div class="empty">${S.notebook ? '提案係が数字を読んで、目的の数字を伸ばす新しい機能を、根拠と目標つきで出します。' : '先に、管理者が文書を読み込んで約束を登録してください。'}</div>`;
+  const err = st.proposalError ? `<div class="scoped ng">${esc(st.proposalError)}</div>` : '';
+  const outcomes = S.changes.filter((c) => c.outcome && c.key !== 'discarded');
+  const ledger = outcomes.length ? outcomes.map((c) => `<div class="opp"><h3><a href="#/changes/${esc(c.id)}">${esc(c.id)}</a> ${esc(c.outcome.title)} ${statusBadge(c)}</h3>${outcomeHtml(c.outcome)}</div>`).join('') : '<div class="empty">提案を選ぶと、基準と目標が「効果の約束」としてここに残ります。確定のあとの実データで、計測係が当たりか外れかを判定します。</div>';
+  const periods = (st.periods || []).map((p) => `<tr><td class="nw">${p.from + 1}〜${p.to} 日目</td><td>${p.features.length ? p.features.map(esc).join('、') : 'なし'}</td>${p.metrics.map((x) => `<td class="nw">${num(x.value, x.unit)}</td>`).join('')}<td class="nw">${p.sample} 件</td></tr>`).join('');
+  const history = periods ? card('期間ごとの実測', `<table><thead><tr><th>期間</th><th>効果を測っている機能</th>${m.metrics.map((x) => `<th>${esc(x.label)}</th>`).join('')}<th>決着</th></tr></thead><tbody>${periods}</tbody></table>`) : '';
+  const advance = S.project.kind === 'demo' ? `<button class="btn" data-act="advance" ${busy || cur ? 'disabled' : ''}>デモ: 30 日進める</button>` : '';
+  return pagehead('戦', '戦略', '数字から次の一手を決める', `<button class="btn brand" data-act="propose" ${busy || !S.notebook ? 'disabled' : ''}>${prop ? '提案を出し直す' : 'AI に提案を頼む'}</button>${advance}`, field('今日', `${m.now} 日目`) + field('決着した商談', `${m.sample} 件`))
+    + tiles + `<div class="cols"><div>${card('AI の提案', err + opps)}${card('効果の約束', ledger)}${history}</div><div>${card('数字の内訳', breakdowns + '<p class="weak">計算は業務アプリがしたもので、AI は読むだけです。</p>')}</div></div>`;
+}
+
 function navFor() {
   const escalated = S ? S.changes.filter((c) => c.key === 'escalated').length : 0;
   const admin = isAdmin() ? NAV_ADMIN.map(([k, n]) => `<a href="#/${k}" ${route().tab === k ? 'aria-current="page"' : ''}>${n}${k === 'queue' && escalated ? `<span class="count">${escalated}</span>` : ''}</a>`).join('') : '';
-  const emp = NAV_EMPLOYEE.map(([k, n]) => `<a href="#/${k}" ${route().tab === k ? 'aria-current="page"' : ''}>${n}</a>`).join('');
+  const emp = NAV_EMPLOYEE.filter(([k]) => k !== 'growth' || S?.metrics).map(([k, n]) => `<a href="#/${k}" ${route().tab === k ? 'aria-current="page"' : ''}>${n}</a>`).join('');
   return emp + (admin ? `<span style="width:1px;background:var(--border);margin:8px 8px"></span>${admin}` : '');
 }
 
@@ -438,7 +486,7 @@ function render() {
     html = ME.role === 'admin' ? pageNewProject() : pagehead('本', '本番', '業務アプリ') + `<section class="card"><div class="empty">本番のアプリはまだ登録されていません。管理者が登録すると、ここに表示されます。</div></section>`;
   } else {
     $('nav').innerHTML = navFor();
-    const tabs = { home: pageHome, changes: () => pageChanges(r.id), promises: () => pagePromises(r.id), app: pageApp };
+    const tabs = { home: pageHome, growth: pageGrowth, changes: () => pageChanges(r.id), promises: () => pagePromises(r.id), app: pageApp };
     const adminTabs = { setup: pageSetup, queue: pageQueue, scope: pageScope, users: pageUsers, agents: pageAgents, audit: pageAudit, new: pageNewProject };
     const fn = tabs[r.tab] || (isAdmin() && adminTabs[r.tab]);
     if (!fn) { go(isAdmin() && !S.notebook ? 'setup' : 'home'); return; }
@@ -456,7 +504,7 @@ async function tick(force) {
     if (!ME) { ME = await api('api/me'); CARDS = await api('api/agents'); }
     PROJECTS = await api('api/projects');
     const mine = PROJECTS.filter((p) => p.kind === env);
-    if (!mine.some((p) => p.id === pid)) pid = mine[0]?.id || null;
+    if (!mine.some((p) => p.id === pid)) pid = (mine.find((p) => p.id === 'crm') || mine[0])?.id || null;
     S = pid ? await api(`api/p/${pid}/state`) : null;
     if (ME.role === 'admin' && route().tab === 'users') USERS = await api('api/users');
     $('busy').className = S?.job ? 'on' : '';
@@ -475,6 +523,9 @@ document.addEventListener('click', async (ev) => {
   const a = b.dataset.act; const id = b.dataset.id; const v = (x) => $(x)?.value?.trim() || '';
   if (a === 'sample') { $('req').value = b.dataset.text; $('req').focus(); }
   if (a === 'request') { const text = v('req'); if (!text) return toast('依頼の内容を入れてください'); const r = await act(`api/p/${pid}/changes`, { request: text }); if (r?.id) { $('req') && ($('req').value = ''); go('changes', r.id); } }
+  if (a === 'propose') act(`api/p/${pid}/strategy/propose`);
+  if (a === 'adopt') { const r = await act(`api/p/${pid}/strategy/adopt/${id}`); if (r?.id) go('changes', r.id); }
+  if (a === 'advance') act(`api/p/${pid}/strategy/advance`, { days: 30 });
   if (a === 'ingest') act(`api/p/${pid}/ingest`);
   if (a === 'accept') { await act(`api/p/${pid}/ingest/accept`); go('promises'); }
   if (a === 'reset') { await act(`api/p/${pid}/reset`); go('setup'); }
@@ -484,7 +535,7 @@ document.addEventListener('click', async (ev) => {
   if (a === 'user-role') act('api/users', { email: b.dataset.email, name: b.dataset.name, role: b.dataset.role });
   if (a === 'new-project') { const r = await act('api/projects', { name: v('np-name'), sourceDir: v('np-dir'), startCmd: v('np-cmd') || 'node server.js', docName: v('np-docname'), docText: v('np-doc') }); if (r?.id) { pid = r.id; go('setup'); } }
 });
-$('project').addEventListener('change', (e) => { pid = e.target.value; tick(true); });
+$('project').addEventListener('change', (e) => { pid = e.target.value; localStorage.pfPid = pid; location.hash = ''; tick(true); });
 window.addEventListener('hashchange', () => tick(true));
 tick(true); setInterval(tick, 1500);
 </script>

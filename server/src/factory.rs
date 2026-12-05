@@ -1,6 +1,6 @@
 //! 流れを進める側。係に必要な情報だけを詰めて渡し、返ってきたものを関所に通して次へ進める。
 
-use crate::agents::{self, Agent, Builder, BuilderBrief, Explainer, ExplainerBrief, Llm, Planner, PlannerBrief, Reader, ReaderBrief};
+use crate::agents::{self, Agent, Builder, BuilderBrief, Explainer, ExplainerBrief, Llm, Planner, PlannerBrief, Reader, ReaderBrief, Strategist, StrategistBrief};
 use crate::lifecycle::{self, Event, Life, Role, Status};
 use crate::runner::{self, Case, PromiseResult};
 use crate::store::{self, Ch, Project};
@@ -182,10 +182,14 @@ impl App {
             }
             candidates.push(json!({ "id": d.id, "title": d.title, "statement": d.statement, "category": d.category, "source": d.source, "cases": d.cases, "policy": policy, "problems": problems }));
         }
-        let mut general = json!({ "addApprovalStage": "要確認", "quote": "" });
-        let gq = s(&ex.general, "quote");
-        if !gq.is_empty() && flat.contains(&norm(gq)) {
-            general = ex.general.clone();
+        // 「現場の判断でよい」は、根拠の一文が文書にそのままあるときだけ認める (項目ごとに照合する)
+        let mut general = json!({ "addApprovalStage": "要確認", "quote": "", "addFeature": "要確認", "featureQuote": "" });
+        for (key, quote) in [("addApprovalStage", "quote"), ("addFeature", "featureQuote")] {
+            let q = s(&ex.general, quote);
+            if !q.is_empty() && flat.contains(&norm(q)) {
+                general[key] = ex.general[key].clone();
+                general[quote] = json!(q);
+            }
         }
         self.job_step(pid, "実行係が確認例を今のアプリで実行しています");
         let runnable: Vec<(String, Vec<Case>)> = candidates.iter().filter(|c| c["problems"].as_array().map(|a| a.is_empty()).unwrap_or(true)).map(|c| (s(c, "id").to_string(), cases_of(&c["cases"]))).collect();
@@ -234,6 +238,121 @@ impl App {
         self.export(pid).await
     }
 
+    // ================= 戦略: 数字 → 提案 → 効果の約束 → 判定 =================
+    /// 業務アプリが計算した数字を読む。数字の口が無いアプリでは None
+    pub async fn metrics(&self, p: &Project, since: Option<i64>) -> Option<Value> {
+        let url = format!("http://127.0.0.1:{}/api/metrics{}", p.port_base + 1, since.map(|d| format!("?since={d}")).unwrap_or_default());
+        let res = reqwest::Client::new().get(url).timeout(Duration::from_millis(1500)).send().await.ok()?;
+        if !res.status().is_success() {
+            return None;
+        }
+        let v: Value = res.json().await.ok()?;
+        v["metrics"].is_array().then_some(v)
+    }
+
+    /// 文書から「誰が変えてよいか」の節を除いたもの
+    fn doc_without_scope(doc: &str) -> String {
+        let mut out = Vec::new();
+        let mut skip = false;
+        for line in doc.lines() {
+            if line.starts_with("## ") {
+                skip = line.contains("変えてよい範囲");
+            }
+            if !skip {
+                out.push(line);
+            }
+        }
+        out.join("\n")
+    }
+
+    /// 提案係に数字を渡して提案を受け取る。伸ばす数字が実在するかはここで確かめ、基準の値はアプリの数字から入れる
+    pub async fn propose(&self, pid: &str) -> Result<()> {
+        let p = store::project_get(&self.db, pid).await?.ok_or(anyhow!("プロジェクトがありません"))?;
+        let mut st = p.strategy.clone();
+        let out: Result<Value> = async {
+            let m = self.metrics(&p, None).await.ok_or(anyhow!("このアプリには数字の口 (/api/metrics) がありません"))?;
+            let promises: Vec<Value> = store::promises_list(&self.db, pid).await?.iter().map(|x| json!({ "id": x["id"], "title": x["title"], "statement": x["statement"] })).collect();
+            let prop = self.ask(pid, &Strategist, &StrategistBrief { doc_text: Self::doc_without_scope(&p.doc_text), metrics: m.clone(), promises }).await?;
+            let empty = vec![];
+            let known = m["metrics"].as_array().unwrap_or(&empty);
+            let mut list = Vec::new();
+            for (i, o) in prop.opportunities.iter().enumerate() {
+                let Some(def) = known.iter().find(|x| x["key"] == o.metric.as_str()) else { continue };
+                list.push(json!({ "id": format!("O{}", i + 1), "title": o.title, "evidence": o.evidence, "request": o.request, "why": o.why,
+                    "metric": o.metric, "label": def["label"], "unit": def["unit"], "better": def["better"], "baseline": def["value"], "baselineSample": m["sample"], "target": o.target }));
+            }
+            Ok(json!({ "reading": prop.reading, "opportunities": list, "at": now(), "basedOn": m }))
+        }
+        .await;
+        match out {
+            Ok(v) => {
+                st["proposal"] = v;
+                st["proposalError"] = Value::Null;
+                self.log(pid, "提案係", "提案", &format!("数字を読んで {} 件の提案を出しました", st["proposal"]["opportunities"].as_array().map(|a| a.len()).unwrap_or(0))).await;
+            }
+            Err(e) => st["proposalError"] = json!(e.to_string()),
+        }
+        store::strategy_put(&self.db, pid, &st).await
+    }
+
+    /// 計測係: 効果の約束が当たったかを、実データの数字だけで決める。AI は関わらない
+    pub fn verdict(better: &str, baseline: f64, target: f64, value: f64, sample: i64) -> &'static str {
+        const MIN_SAMPLE: i64 = 20;
+        let up = better != "down";
+        let reached = if up { value >= target } else { value <= target };
+        let improved = if up { value > baseline } else { value < baseline };
+        if sample < MIN_SAMPLE {
+            "まだ分からない"
+        } else if reached {
+            "効いた"
+        } else if improved {
+            "目標に届かず"
+        } else {
+            "効かなかった"
+        }
+    }
+
+    /// デモ用: 架空の顧客を動かして日を進め、その期間の数字で効果の約束を判定する
+    pub async fn advance_world(&self, pid: &str, days: u32) -> Result<()> {
+        let p = store::project_get(&self.db, pid).await?.ok_or(anyhow!("プロジェクトがありません"))?;
+        let script = self.root.join(format!("seed/{pid}-world.mjs"));
+        if !script.exists() {
+            bail!("このプロジェクトには、日を進める仕組みがありません");
+        }
+        let before = self.metrics(&p, None).await.ok_or(anyhow!("業務アプリの数字を読めません"))?;
+        let from = before["now"].as_i64().unwrap_or(0);
+        self.job_step(pid, &format!("架空の顧客が {days} 日分動いています"));
+        let out = tokio::process::Command::new("node").arg(&script).arg(format!("http://127.0.0.1:{}", p.port_base + 1)).arg(days.to_string()).output().await?;
+        if !out.status.success() {
+            bail!("日を進められませんでした: {}", String::from_utf8_lossy(&out.stderr).chars().take(300).collect::<String>());
+        }
+        let m = self.metrics(&p, Some(from)).await.ok_or(anyhow!("業務アプリの数字を読めません"))?;
+        let sample = m["sample"].as_i64().unwrap_or(0);
+        let value_of = |key: &str| m["metrics"].as_array().and_then(|a| a.iter().find(|x| x["key"] == key)).and_then(|x| x["value"].as_f64());
+        let mut features = Vec::new();
+        for mut ch in store::changes_list(&self.db, pid).await? {
+            if ch.life.status != Status::Confirmed || ch.data["outcome"].is_null() {
+                continue;
+            }
+            let o = ch.data["outcome"].clone();
+            let Some(value) = value_of(s(&o, "metric")) else { continue };
+            let (baseline, target) = (o["baseline"].as_f64().unwrap_or(0.0), o["target"].as_f64().unwrap_or(0.0));
+            let verdict = Self::verdict(s(&o, "better"), baseline, target, value, sample);
+            // 受注率の約束なら、同じ件数で基準の率のままだった場合との受注額の差も出す
+            let uplift = (s(&o, "metric") == "winRate" && value > 0.0).then(|| value_of("wonAmount").map(|won| (won * (1.0 - baseline / value)).round())).flatten();
+            ch.data["outcome"]["result"] = json!({ "verdict": verdict, "value": value, "sample": sample, "from": from, "to": m["now"], "at": now(), "upliftAmount": uplift });
+            store::change_put(&self.db, &ch).await?;
+            self.log(pid, "計測係", "効果の判定", &format!("{}「{}」: {} が基準 {} → 実測 {} (目標 {}、{} 件)。判定は「{}」", ch.id, s(&o, "title"), s(&o, "label"), baseline, value, target, sample, verdict)).await;
+            features.push(json!(s(&o, "title")));
+        }
+        let mut st = store::project_get(&self.db, pid).await?.map(|x| x.strategy).unwrap_or(json!({}));
+        if !st["periods"].is_array() {
+            st["periods"] = json!([]);
+        }
+        st["periods"].as_array_mut().unwrap().push(json!({ "from": from, "to": m["now"], "sample": sample, "metrics": m["metrics"], "features": features, "at": now() }));
+        store::strategy_put(&self.db, pid, &st).await
+    }
+
     // ================= 2. 変更の計画 =================
     /// 関所: 現場で確定できるかを、約束ごとの範囲と照らして決める。AI は関わらない
     fn judge(general: &Value, promises: &[Value], plan: &Value) -> Vec<String> {
@@ -244,7 +363,9 @@ impl App {
             let action = s(t, "action");
             match cur {
                 None => {
-                    if s(general, "addApprovalStage") != "現場" || s(plan, "kind") != "承認段階の追加" {
+                    let stage = s(general, "addApprovalStage") == "現場" && s(plan, "kind") == "承認段階の追加";
+                    let feature = s(general, "addFeature") == "現場" && s(plan, "kind") == "新機能の追加";
+                    if !stage && !feature {
                         reasons.push(format!("新しい決まり「{}」を足すことは、現場の判断だけではできません", s(t, "title")));
                     }
                 }
