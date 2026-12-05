@@ -640,19 +640,26 @@ impl App {
     /// 安全係 (AI ではない): 差分で足された行に、危ない型が無いかを調べる
     fn safety_scan(diff: &str) -> Vec<String> {
         const BAD: &[(&str, &str)] = &[("child_process", "コマンドの実行"), ("execSync", "コマンドの実行"), ("spawn(", "コマンドの実行"), ("eval(", "文字列をコードとして実行"), ("new Function", "文字列をコードとして実行"), ("rmSync", "ファイルの削除"), ("unlinkSync", "ファイルの削除"), ("fs.rm", "ファイルの削除"), ("process.env", "環境変数 (鍵) の読み取り"), ("https://", "外部への通信"), ("http://", "外部への通信"), ("DROP TABLE", "表の削除"), ("drop table", "表の削除")];
-        let mut hits = Vec::new();
+        // ファイルごとに、足された行と消された行でその型が出る回数を数え、増えた分だけを「足された」とみなす
+        // (もともとある行を書き直しただけなら、数えない)
+        let mut count: std::collections::BTreeMap<(String, usize), i64> = std::collections::BTreeMap::new();
         let mut file = String::new();
         for line in diff.lines() {
             if let Some(f) = line.strip_prefix("+++ ") {
                 file = f.split('\t').next().unwrap_or("").trim_start_matches("作業中/").to_string();
-            } else if line.starts_with('+') && !file.starts_with("dist/vendor") {
-                for (pat, why) in BAD {
-                    if line.contains(pat) && !line.contains("http://127.0.0.1") && !line.contains("http://localhost") && !line.contains("http://www.w3.org") {
-                        hits.push(format!("{file}: {why} ({pat})"));
+            } else if line.starts_with("--- ") || file.starts_with("dist/vendor") {
+                continue;
+            } else if let Some(sign) = match line.chars().next() { Some('+') => Some(1), Some('-') => Some(-1), _ => None } {
+                let clean = line.replace("http://127.0.0.1", "").replace("http://localhost", "").replace("http://www.w3.org", "");
+                for (i, (pat, _)) in BAD.iter().enumerate() {
+                    let n = clean.matches(pat).count() as i64;
+                    if n > 0 {
+                        *count.entry((file.clone(), i)).or_insert(0) += sign * n;
                     }
                 }
             }
         }
+        let mut hits: Vec<String> = count.into_iter().filter(|(_, n)| *n > 0).map(|((file, i), _)| format!("{file}: {} ({})", BAD[i].1, BAD[i].0)).collect();
         hits.sort();
         hits.dedup();
         hits
@@ -718,7 +725,9 @@ impl App {
             }
         }
 
-        if !teamed || fix.is_some() {
+        // 直すものが無い直し (安全係の判定のやり直しなど) では、AI を呼ばない
+        let nothing = failures.as_deref().map(|f| f.trim().is_empty()).unwrap_or(false);
+        if !nothing && (!teamed || fix.is_some()) {
             self.job_step(pid, if !teamed && failures.is_none() { "デバッガーがコードを直しています" } else if failures.is_some() { "デバッガーが、検証で通らなかった所を直しています" } else { "デバッガーが、コードレビュアーの指摘を直しています" });
             // デバッガーに渡すのは、作業フォルダ・認められた計画・守り続ける約束の文だけ
             let brief = BuilderBrief { request: ch.request.clone(), targets: full, keep, failures: fix.clone(), workdir: ws.clone() };
