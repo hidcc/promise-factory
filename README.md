@@ -6,6 +6,17 @@
 
 企画と要件は [docs/promise-factory.md](docs/promise-factory.md) にあります。
 
+## 技術スタック / Tech stack
+
+いま本番で動いている形です。入口は Cloudflare、本体は Rust (axum)、AI の係が 10・判定をする決まりの係が 7 です。
+動く図は、デモの [/stack](https://promise-7aec80b5.hidenori-lab.com/stack) にあります (日本語 / 英語の切替つき)。
+
+![Promise Factory の技術スタック図](docs/stack/stack-now-ja.png)
+
+English:
+
+![Promise Factory tech stack diagram](docs/stack/stack-now-en.png)
+
 ## 現在の構成 (2026-12-05 午後、Rust 版)
 
 | 層 | 中身 |
