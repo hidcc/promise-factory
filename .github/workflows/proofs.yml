@@ -1,0 +1,33 @@
+name: proofs
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  lean-and-rust:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # 証明を検査する (proofs/lean-toolchain の版を使う)
+      - uses: leanprover/lean-action@v1
+        with:
+          lake-package-directory: proofs
+          use-mathlib-cache: false
+      # Lean から遷移表を書き出し、リポジトリにある表と同じであることを確かめる
+      - name: export transition table
+        working-directory: proofs
+        run: |
+          lake exe export
+          git diff --exit-code transitions.json
+      # sorry など余計な仮定に頼っていないこと
+      - name: no sorry
+        working-directory: proofs
+        run: |
+          lake env lean Axioms.lean | tee axioms.txt
+          ! grep -E 'sorryAx' axioms.txt
+      # Rust の実装が、遷移表と全件一致すること
+      - uses: dtolnay/rust-toolchain@stable
+      - name: cargo test
+        working-directory: server
+        run: cargo test

@@ -334,7 +334,7 @@ async fn create_change(State(app): State<Shared>, P(pid): P<String>, h: HeaderMa
     let ch = Ch { pid: pid.clone(), id: format!("C{seq:03}"), seq, request, by_email: u.email.clone(), by_name: u.name.clone(), life: Life::initial(), data: json!({}), created_at: now() };
     store::change_put(&app.db, &ch).await?;
     let (a, id, cid) = (app.clone(), pid.clone(), ch.id.clone());
-    background(&app, &pid, Some(&ch.id), "計画係が変更の計画を作っています", async move { a.plan(&id, &cid).await })?;
+    background(&app, &pid, Some(&ch.id), "AI が計画を作り、直して、確かめています", async move { a.plan(&id, &cid).await })?;
     Ok(Json(json!({ "ok": true, "id": ch.id })))
 }
 
@@ -422,6 +422,13 @@ async fn proxy(State(app): State<Shared>, P((pid, which, rest)): P<(String, Stri
     }
 }
 
+async fn stack(State(app): State<Shared>) -> Response {
+    match std::fs::read_to_string(app.root.join("server/ui/stack.html")) {
+        Ok(html) => ([(header::CACHE_CONTROL, "no-store")], Html(html)).into_response(),
+        Err(_) => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
 async fn index(State(app): State<Shared>) -> Response {
     match std::fs::read_to_string(app.root.join("server/ui/index.html")) {
         Ok(html) => ([(header::CACHE_CONTROL, "no-store")], Html(html)).into_response(),
@@ -489,6 +496,7 @@ async fn main() -> anyhow::Result<()> {
     let app_for_shutdown = app.clone();
     let router = Router::new()
         .route("/", get(index))
+        .route("/stack", get(stack))
         .route("/api/me", get(me))
         .route("/api/agents", get(agent_cards))
         .route("/api/users", get(users).post(put_user))

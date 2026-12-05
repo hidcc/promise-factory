@@ -6,6 +6,9 @@ open PromiseFactory
 #print axioms escalated_exit
 #print axioms escalated_to_building_needs_admin
 #print axioms out_of_scope_escalates
+#print axioms building_entry
+#print axioms only_admin_decides
+#print axioms gate_needs_value
 #print axioms pass_states_verified
 #print axioms repairs_bounded
 #print axioms humans_cannot_declare_pass
