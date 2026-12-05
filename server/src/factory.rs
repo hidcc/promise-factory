@@ -295,6 +295,14 @@ impl App {
             }
             _ => {}
         }
+        // 現場の範囲に入っている計画は、依頼した人の承認として、そのまま改修と検証まで進める。
+        // 計画と確認例は、確定の前に結果と並べて確かめてもらう (確定するまで、今のアプリは変わらない)。
+        if ch.life.status == Status::AwaitingPlan && lifecycle::may(lifecycle::Role::Employee, Event::ApprovePlan) {
+            ch.life = lifecycle::step(ch.life, Event::ApprovePlan).ok_or(anyhow!("改修に進めません"))?;
+            ch.data["planApprovedBy"] = json!(format!("{} (依頼と同時)", ch.by_name));
+            store::change_put(&self.db, &ch).await?;
+            return self.build(pid, cid, false, true).await;
+        }
         store::change_put(&self.db, &ch).await?;
         Ok(())
     }

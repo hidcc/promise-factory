@@ -78,103 +78,103 @@ inductive Reachable : State → Prop where
   | init : Reachable initial
   | next {s s' : State} (e : Event) : Reachable s → step s e = some s' → Reachable s'
 
-/-! ## 証明 -/
+/-! ## 証明の型
+
+証明はすべて、次の 3 つの型のどれかで書く。型ごとに決まった 1 つの手順 (タクティク) で検査する。
+
+1. 一歩の性質 `∀ s e s', step s e = some s' → …`  … `machine`
+2. 不変条件 `Invariant I` (最初に成り立ち、一歩で壊れない) … `⟨by simp […], by machine⟩`。
+   着ける状態すべてで成り立つことは `Invariant.holds` が一度だけ示す
+3. 権限の性質 `∀ r …, may r e = true → …` … `roles`
+
+`machine` は、出来事 15 通り × 状態 10 通りを全部場合分けして計算で確かめる。
+新しい性質を足すときは、型を選んで文を書き、同じタクティクを置くだけでよい。
+-/
+
+/-- 出来事と状態をすべて場合分けして、定義の計算で確かめる -/
+macro "machine" : tactic => `(tactic|
+  (intro s e
+   rcases s with ⟨st, r, a, l⟩
+   rcases e with ⟨(_|_), (_|_)⟩ | _ | _ | _ | ⟨(_|_)⟩ | _ | _ | ⟨(_|_)⟩ | _ | _
+   all_goals cases st
+   all_goals intro s' h
+   all_goals simp [step] at h
+   all_goals (first | subst h | (obtain ⟨hlt, h⟩ := h; subst h))
+   all_goals intros
+   all_goals try simp_all [may, maxRepairs]
+   all_goals try omega))
+
+/-- 役割をすべて場合分けして確かめる -/
+macro "roles" : tactic => `(tactic| (intro r; cases r <;> simp [may]))
+
+/-- 不変条件: 最初に成り立ち、どの一歩でも壊れない -/
+structure Invariant (I : State → Prop) : Prop where
+  init : I initial
+  keep : ∀ s e s', step s e = some s' → I s → I s'
+
+/-- 不変条件は、着ける状態すべてで成り立つ -/
+theorem Invariant.holds {I : State → Prop} (h : Invariant I) {s : State} (hr : Reachable s) : I s := by
+  induction hr with
+  | init => exact h.init
+  | next e _ hs ih => exact h.keep _ e _ hs ih
+
+/-! ### 型 1: 一歩の性質 -/
 
 /-- 確定に入れるのは、「合格」の状態から、直前の検証も合格だったときだけ -/
-theorem confirm_requires_pass {s s' : State} {e : Event}
-    (h : step s e = some s') (hc : s'.status = .confirmed) :
-    s.status = .passed ∧ e = .confirm true := by
-  obtain ⟨st, r, a, l⟩ := s
-  cases e <;> cases st <;> simp [step] at h <;>
-    first
-      | (subst h; simp_all)
-      | (rename_i b; cases b <;> simp at h <;> subst h <;> simp_all)
-      | (rename_i b c; cases b <;> cases c <;> simp at h <;> subst h <;> simp_all)
-      | (obtain ⟨_, h⟩ := h; subst h; simp_all)
+theorem confirm_requires_pass : ∀ s e s', step s e = some s' → s'.status = .confirmed →
+    s.status = .passed ∧ e = .confirm true := by machine
 
 /-- 確定済みと取り下げからは、どこにも進めない -/
-theorem terminal_no_step {s : State} (e : Event)
-    (h : s.status = .confirmed ∨ s.status = .discarded) : step s e = none := by
-  obtain ⟨st, r, a, l⟩ := s
-  rcases h with h | h <;> simp at h <;> subst h <;> cases e <;> simp [step] <;>
-    first
-      | (rename_i b; cases b <;> simp)
-      | (rename_i b c; cases b <;> cases c <;> simp)
+theorem terminal_no_step : ∀ s e s', step s e = some s' →
+    s.status ≠ .confirmed ∧ s.status ≠ .discarded := by machine
 
 /-- 管理者の判断待ちから出られるのは、管理者の承認・却下・取り下げだけ -/
-theorem escalated_exit {s s' : State} {e : Event}
-    (hs : s.status = .escalated) (h : step s e = some s') :
-    e = .adminApprove ∨ e = .adminReject ∨ e = .discard := by
-  obtain ⟨st, r, a, l⟩ := s
-  simp at hs; subst hs
-  cases e <;> simp [step] at h ⊢ <;>
-    first
-      | (rename_i b; cases b <;> simp at h)
-      | (rename_i b c; cases b <;> cases c <;> simp at h)
+theorem escalated_exit : ∀ s e s', step s e = some s' → s.status = .escalated →
+    e = .adminApprove ∨ e = .adminReject ∨ e = .discard := by machine
 
 /-- 管理者の判断待ちから改修に進むには、管理者の承認が要る。従業員には起こせない -/
-theorem escalated_to_building_needs_admin {s s' : State} {e : Event}
-    (hs : s.status = .escalated) (h : step s e = some s') (hb : s'.status = .building) :
-    e = .adminApprove ∧ s'.adminApproved = true ∧ may .employee e = false ∧ may .admin e = true := by
-  obtain ⟨st, r, a, l⟩ := s
-  simp at hs; subst hs
-  cases e <;> simp [step] at h <;>
-    first
-      | (subst h; simp_all [may])
-      | (rename_i b; cases b <;> simp at h)
-      | (rename_i b c; cases b <;> cases c <;> simp at h)
+theorem escalated_to_building_needs_admin : ∀ s e s', step s e = some s' →
+    s.status = .escalated → s'.status = .building →
+    e = .adminApprove ∧ s'.adminApproved = true ∧ may .employee e = false ∧ may .admin e = true := by machine
 
-/-- 現場の範囲の外の計画は、必ず管理者の判断待ちになる -/
-theorem out_of_scope_escalates {s : State} (hs : s.status = .planning) :
-    step s (.planReady true false) = some { s with status := .escalated } := by
-  obtain ⟨st, r, a, l⟩ := s
-  simp at hs; subst hs
-  simp [step]
+/-- 現場の範囲の外の計画は、管理者の判断待ち以外には進めない -/
+theorem out_of_scope_escalates : ∀ s e s', step s e = some s' →
+    e = .planReady true false → s'.status = .escalated := by machine
 
-/-- 1 歩ぶんの不変条件: 合格か確定済みなら、直前の検証は合格 -/
-theorem step_keeps_pass_flag {s s' : State} {e : Event}
-    (h : step s e = some s')
-    (inv : s.status = .passed ∨ s.status = .confirmed → s.lastVerifyPass = true) :
-    s'.status = .passed ∨ s'.status = .confirmed → s'.lastVerifyPass = true := by
-  obtain ⟨st, r, a, l⟩ := s
-  cases e <;> cases st <;> simp [step] at h <;>
-    first
-      | (subst h; simp_all)
-      | (rename_i b; cases b <;> simp at h <;> subst h <;> simp_all)
-      | (rename_i b c; cases b <;> cases c <;> simp at h <;> subst h <;> simp_all)
-      | (obtain ⟨_, h⟩ := h; subst h; simp_all)
+/-- 改修に入る道は 4 つだけ: 計画の承認・管理者の承認・直し・不具合の混入 -/
+theorem building_entry : ∀ s e s', step s e = some s' → s'.status = .building →
+    e = .approvePlan ∨ e = .adminApprove ∨ e = .repair ∨ e = .injectFault := by machine
 
-/-- 合格・確定済みの状態に着いたなら、直前の検証は必ず合格している -/
-theorem pass_states_verified {s : State} (hr : Reachable s) :
-    s.status = .passed ∨ s.status = .confirmed → s.lastVerifyPass = true := by
-  induction hr with
-  | init => simp [initial]
-  | next e _ h ih => exact step_keeps_pass_flag h ih
+/-! ### 型 2: 不変条件 -/
 
-theorem step_keeps_repairs {s s' : State} {e : Event}
-    (h : step s e = some s') (inv : s.repairs ≤ maxRepairs) : s'.repairs ≤ maxRepairs := by
-  obtain ⟨st, r, a, l⟩ := s
-  cases e <;> cases st <;> simp [step] at h <;>
-    first
-      | (subst h; simp_all)
-      | (rename_i b; cases b <;> simp at h <;> subst h <;> simp_all)
-      | (rename_i b c; cases b <;> cases c <;> simp at h <;> subst h <;> simp_all)
-      | (obtain ⟨hlt, h⟩ := h; subst h; simp_all [maxRepairs]; omega)
+/-- 合格・確定済みなら、直前の検証は合格している -/
+def PassVerified (s : State) : Prop :=
+  s.status = .passed ∨ s.status = .confirmed → s.lastVerifyPass = true
+
+theorem passVerified_invariant : Invariant PassVerified :=
+  ⟨by simp [PassVerified, initial], by unfold PassVerified; machine⟩
 
 /-- AI による直しの回数は、上限を超えない -/
-theorem repairs_bounded {s : State} (hr : Reachable s) : s.repairs ≤ maxRepairs := by
-  induction hr with
-  | init => simp [initial, maxRepairs]
-  | next e _ h ih => exact step_keeps_repairs h ih
+def RepairsBounded (s : State) : Prop := s.repairs ≤ maxRepairs
+
+theorem repairsBounded_invariant : Invariant RepairsBounded :=
+  ⟨by simp [RepairsBounded, initial], by unfold RepairsBounded; machine⟩
+
+theorem pass_states_verified {s : State} (hr : Reachable s) : PassVerified s :=
+  passVerified_invariant.holds hr
+
+theorem repairs_bounded {s : State} (hr : Reachable s) : RepairsBounded s :=
+  repairsBounded_invariant.holds hr
+
+/-! ### 型 3: 権限の性質 -/
 
 /-- 「検証に合格した」という出来事は、人には起こせない -/
-theorem humans_cannot_declare_pass {r : Role} {p : Bool}
-    (h : may r (.verified p) = true) : r = .system := by
-  cases r <;> simp [may] at h ⊢
+theorem humans_cannot_declare_pass : ∀ r p, may r (.verified p) = true → r = .system := by roles
 
 /-- 「現場の範囲に入っている」という出来事も、人には起こせない -/
-theorem humans_cannot_declare_scope {r : Role} {a b : Bool}
-    (h : may r (.planReady a b) = true) : r = .system := by
-  cases r <;> simp [may] at h ⊢
+theorem humans_cannot_declare_scope : ∀ r a b, may r (.planReady a b) = true → r = .system := by roles
+
+/-- 管理者の承認・却下は、管理者にしか起こせない -/
+theorem only_admin_decides : ∀ r, may r .adminApprove = true ∨ may r .adminReject = true → r = .admin := by roles
 
 end PromiseFactory
